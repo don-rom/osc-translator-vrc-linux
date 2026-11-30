@@ -16,6 +16,12 @@ The translator runs either on its own (`start.sh` in a terminal) or from the
 the chatbox, so the two sources never talk over each other. osc-chatbox is
 optional.
 
+**osc-chatbox** is a modified version of
+[OSC Chatbox by lemonxah](https://github.com/lemonxah/osc-chatbox) with an
+improved interface and fixes, plus a new "Translator" tab: a GUI for
+controlling VRC-Translator (choose backend, model and languages, start and
+stop, see status and recognised text).
+
 > [!IMPORTANT]
 > **Tested only on Arch Linux with an AMD Radeon RX 9060 XT (RX 9000 series,
 > RDNA 4).** The instructions for Debian/Ubuntu, Fedora and openSUSE, and for
