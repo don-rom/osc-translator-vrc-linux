@@ -1,0 +1,33 @@
+# «Білий список»: у корені ігнорується все, крім файлів репозиторію.
+/*
+!/.gitignore
+!/README.md
+!/README.en.md
+!/LICENSE
+!/THIRD_PARTY_NOTICES.md
+!/osc-chatbox/
+!/VRC-Translator/
+
+# ── osc-chatbox (Rust + Qt) ─────────────────────────────────────────────────
+/osc-chatbox/target/
+/osc-chatbox/pkg/
+/osc-chatbox/src/osc-chatbox/
+/osc-chatbox/osc-chatbox/
+/osc-chatbox/*.pkg.tar.zst
+/osc-chatbox/qml/*.bak
+
+# ── VRC-Translator (Python) ─────────────────────────────────────────────────
+# venv — 19 ГБ, моделі whisper/parakeet — ще 14 ГБ; усе це відтворюється
+# скриптами, у git йому робити нічого.
+/VRC-Translator/venv/
+/VRC-Translator/venv_backup/
+/VRC-Translator/whisper-cpp/
+/VRC-Translator/whisper-cpp-src/
+/VRC-Translator/__pycache__/
+/VRC-Translator/bench/__pycache__/
+/VRC-Translator/bench/fleurs/
+/VRC-Translator/*.bak
+/VRC-Translator/*.save
+/VRC-Translator/voice_temp.raw
+/VRC-Translator/bench/results/*.html
+/osc-chatbox/.qmlls.ini

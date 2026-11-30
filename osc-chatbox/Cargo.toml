@@ -1,0 +1,24 @@
+[package]
+name = "osc-chatbox"
+version = "0.1.3"
+edition = "2021"
+
+[dependencies]
+cxx = "1"
+cxx-qt = "0.8"
+cxx-qt-lib = { version = "0.8", features = ["full"] }
+rosc = "0.10"
+sysinfo = "0.33"
+chrono = "0.4"
+# Протокол із дочірнім процесом перекладача — JSON-рядки. Розбирати його
+# руками не варто: у транскрипті трапляються лапки і зворотні скіски.
+serde_json = "1"
+# Уже присутній транзитивно (через sysinfo); потрібен для PR_SET_PDEATHSIG
+# і м'якого SIGTERM дочірньому процесу.
+libc = "0.2"
+# tokio / tokio-tungstenite / serde / serde_json / url прибрані: жоден з них
+# не згадувався в коді. Вони закладались під WebSocket-клієнт Pulsoid, який
+# так і не написано (див. modules/heartrate.rs). Повернути разом із ним.
+
+[build-dependencies]
+cxx-qt-build = { version = "0.8", features = ["link_qt_object_files"] }

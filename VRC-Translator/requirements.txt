@@ -1,0 +1,11 @@
+# Версії — ті, з якими бот перевірено (Python 3.12).
+numpy==2.4.6
+python-osc==1.10.2
+requests==2.34.2
+# googletrans 4.0.0rc1 тягне старий httpx 0.13 — так і має бути.
+googletrans==4.0.0rc1
+# CPU-бекенд (faster-whisper). Потрібен також як запасний, якщо GPU не піднявся.
+faster-whisper==1.2.1
+# Moonshine (CPU/ONNX). Необов'язковий: без нього бекенд просто недоступний.
+# Увага: українська модель Moonshine — під некомерційною ліцензією.
+moonshine-voice==0.0.63

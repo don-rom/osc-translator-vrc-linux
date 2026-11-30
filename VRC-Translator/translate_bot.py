@@ -1,0 +1,898 @@
+import subprocess
+import threading
+import os
+import time
+import sys
+import queue
+import json
+import re
+import wave
+import io
+import atexit
+import ctypes
+import signal
+import socket
+import numpy as np
+from pythonosc import udp_client, dispatcher, osc_server
+from googletrans import Translator
+try:
+    import requests
+except ImportError:
+    requests = None
+try:
+    from moonshine_voice import Transcriber as MoonshineTranscriber, ModelArch, get_model_for_language
+except ImportError:
+    MoonshineTranscriber = None
+
+# ── Режим «канал» ────────────────────────────────────────────────────────────
+# Виставляється, коли бота запускає osc-chatbox. Оголошено НА САМОМУ ПОЧАТКУ
+# навмисно: у цьому режимі stdout — це потік JSON для батьківського процесу,
+# тож усю людську діагностику (а її друкують ще до ініціалізації бекендів)
+# треба відвести в stderr, інакше вона поламає розбір.
+PIPE_MODE = os.environ.get("OSC_CHATBOX_PIPE") == "1"
+
+if PIPE_MODE:
+    _stderr_print = print
+
+    def print(*args, **kwargs):          # noqa: A001 — навмисне затінення
+        kwargs.setdefault("file", sys.stderr)
+        _stderr_print(*args, **kwargs)
+
+# ── Кольори ──────────────────────────────────────────────────────────────────
+RESET  = "\033[0m"
+GREEN  = "\033[0;32m"
+RED    = "\033[0;31m"
+YELLOW = "\033[1;33m"
+CYAN   = "\033[0;36m"
+
+# ── Налаштування за замовчуванням ─────────────────────────────────────────────
+VRC_IP            = "127.0.0.1"
+SEND_PORT         = 9000
+LISTEN_PORT       = 9001
+# Якщо 9001 вже зайнятий іншою OSC-програмою (напр. vrscale daemon), бот стає
+# сюди — а та програма пересилає йому пакети від VRChat. VRChat шле OSC лише на
+# ОДИН порт, тому двоє слухачів 9001 одночасно неможливі.
+LISTEN_PORT_FALLBACK = 9002
+DELAY_DISPLAY     = 12.0
+SRC_LANG          = "uk"
+DEST_LANG         = "en"
+SILENCE_THRESHOLD = 800
+MODEL_SIZE        = "small"
+CPU_FALLBACK_MODEL = "small"   # чим підміняти модель, коли падаємо на CPU
+BOT_MODE          = "realtime"
+DEVICE            = "cpu"   # cpu | gpu | moonshine
+MIC_TARGET        = os.environ.get("VRC_MIC_TARGET", "easyeffects_source")
+
+# ── Адаптивна швидкість виводу ────────────────────────────────────────────────
+MIN_CHUNK_DELAY  = 0.45
+MAX_CHUNK_DELAY  = 1.60
+MIN_FINAL_DELAY  = 0.80
+MAX_FINAL_DELAY  = 2.50
+BACKLOG_DECAY    = 0.75
+
+# ── Життєвий цикл дочірніх процесів ──────────────────────────────────────────
+# whisper-server / parakeet-serve тримають модель у VRAM і живуть стільки ж,
+# скільки бот. Якщо бота вбити через SIGKILL, atexit не виконається і дочірній
+# процес лишиться сиротою з зайнятою відеопам'яттю. PR_SET_PDEATHSIG наказує
+# ядру надіслати дитині SIGTERM у мить смерті батька — незалежно від того, як
+# саме батько помер.
+PR_SET_PDEATHSIG = 1
+
+def _die_with_parent():
+    """preexec_fn для дочірніх процесів: помирати разом із ботом."""
+    try:
+        ctypes.CDLL("libc.so.6", use_errno=True).prctl(PR_SET_PDEATHSIG, signal.SIGTERM)
+    except Exception:
+        pass
+    os.setpgrp()  # свій process group, щоб Ctrl+C у терміналі не бив по дитині двічі
+
+# ── whisper-server (постійний процес, модель у VRAM один раз) ────────────────
+WHISPER_SERVER_HOST = "127.0.0.1"
+WHISPER_SERVER_PORT = 8081
+WHISPER_SERVER_URL  = f"http://{WHISPER_SERVER_HOST}:{WHISPER_SERVER_PORT}"
+_whisper_server_proc = None
+
+# Корінь проєкту визначаємо від розташування цього файлу, а не від $HOME —
+# інакше при переміщенні теки (напр. в іншу домашню теку) бінарники
+# й моделі не знаходяться, і всі GPU-бекенди мовчки падають у fallback на CPU.
+BASE_DIR        = os.path.dirname(os.path.abspath(__file__))
+WHISPER_CPP_DIR = os.path.join(BASE_DIR, "whisper-cpp")
+WHISPER_CLI     = os.path.join(WHISPER_CPP_DIR, "whisper-cli")
+WHISPER_SERVER_BIN = os.path.join(WHISPER_CPP_DIR, "whisper-server")
+WHISPER_LIB_ENV = WHISPER_CPP_DIR  # LD_LIBRARY_PATH
+
+PARAKEET_DIR    = os.path.join(BASE_DIR, "whisper-cpp-src")
+PARAKEET_CLI    = os.path.join(PARAKEET_DIR, "build", "bin", "parakeet-cli")
+PARAKEET_SERVE_BIN = os.path.join(PARAKEET_DIR, "build", "bin", "parakeet-serve")
+_parakeet_lock  = threading.Lock()
+_parakeet_proc  = None
+PARAKEET_READY_TIMEOUT = 120  # с на завантаження моделі у VRAM
+
+def parakeet_model_file(model_size):
+    """
+    MODEL_SIZE прилітає з аргументів start.sh як "parakeet-tdt-0.6b-v3-{variant}"
+    (напр. "parakeet-tdt-0.6b-v3-f32"). Реальний файл на диску:
+    "ggml-parakeet-tdt-0.6b-v3-{variant}.bin" — тобто повний рядок model_size
+    без змін просто підставляється в "ggml-{model_size}.bin".
+    """
+    return os.path.join(PARAKEET_DIR, "models", f"ggml-{model_size}.bin")
+
+def start_parakeet_serve(model_size):
+    """Запускає довгоживучий parakeet-serve, чекає на рядок READY."""
+    global _parakeet_proc
+    env = os.environ.copy()
+    env["LD_LIBRARY_PATH"] = WHISPER_LIB_ENV + ":" + env.get("LD_LIBRARY_PATH", "")
+    _parakeet_proc = subprocess.Popen(
+        [PARAKEET_SERVE_BIN, "-m", parakeet_model_file(model_size)],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        env=env,
+        text=True,
+        bufsize=1,  # line-buffered
+        preexec_fn=_die_with_parent,
+    )
+    # readline() блокується назавжди, якщо процес помер до друку READY
+    # (напр. пошкоджена модель) — сторожовий таймер це розриває.
+    proc = _parakeet_proc
+    watchdog = threading.Timer(PARAKEET_READY_TIMEOUT, lambda: proc.kill())
+    watchdog.daemon = True
+    watchdog.start()
+    try:
+        ready_line = proc.stdout.readline()
+    finally:
+        watchdog.cancel()
+    if ready_line.strip() == "READY":
+        return True
+    stop_parakeet_serve(graceful=False)
+    return False
+
+def stop_parakeet_serve(graceful=True):
+    global _parakeet_proc
+    if _parakeet_proc is None:
+        return
+    proc, _parakeet_proc = _parakeet_proc, None
+    if graceful:
+        try:
+            proc.stdin.write("###QUIT###\n")
+            proc.stdin.flush()
+        except Exception:
+            pass
+    else:
+        proc.kill()
+    try:
+        proc.wait(timeout=5)
+    except Exception:
+        proc.kill()
+
+atexit.register(stop_parakeet_serve)
+
+# ── Аргументи ─────────────────────────────────────────────────────────────────
+if len(sys.argv) >= 7:
+    try:
+        DELAY_DISPLAY     = float(sys.argv[1])
+        SRC_LANG          = sys.argv[2]
+        DEST_LANG         = sys.argv[3]
+        SILENCE_THRESHOLD = int(sys.argv[4])
+        MODEL_SIZE        = sys.argv[5]
+        BOT_MODE          = sys.argv[6]
+    except Exception:
+        pass
+if len(sys.argv) >= 8:
+    try:
+        DEVICE = sys.argv[7].lower()
+    except Exception:
+        pass
+
+def model_file(size):
+    return os.path.join(WHISPER_CPP_DIR, f"ggml-{size}.bin")
+
+_gpu_lock = threading.Lock()
+
+_http = requests.Session() if requests else None
+if _http:
+    _http.headers.update({"Connection": "keep-alive"})
+
+# ── WAV утиліти (для whisper-server) ──────────────────────────────────────────
+def wav_bytes(audio_f32, sample_rate=16000):
+    MIN_SAMPLES = sample_rate * 2
+    if len(audio_f32) < MIN_SAMPLES:
+        audio_f32 = np.concatenate([
+            audio_f32, np.zeros(MIN_SAMPLES - len(audio_f32), dtype=np.float32)
+        ])
+    audio_i16 = np.clip(audio_f32 * 32767, -32768, 32767).astype(np.int16)
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sample_rate)
+        wf.writeframes(audio_i16.tobytes())
+    buf.seek(0)
+    return buf
+
+# ── whisper-server: старт / зупинка ───────────────────────────────────────────
+def start_whisper_server():
+    global _whisper_server_proc
+    env = os.environ.copy()
+    env["LD_LIBRARY_PATH"] = WHISPER_LIB_ENV + ":" + env.get("LD_LIBRARY_PATH", "")
+    _whisper_server_proc = subprocess.Popen(
+        [
+            WHISPER_SERVER_BIN,
+            "-m", model_file(MODEL_SIZE),
+            "--host", WHISPER_SERVER_HOST,
+            "--port", str(WHISPER_SERVER_PORT),
+            "-l", SRC_LANG,
+        ],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        env=env,
+        preexec_fn=_die_with_parent,
+    )
+    for _ in range(60):
+        if _whisper_server_proc.poll() is not None:
+            break  # процес впав — далі чекати нема сенсу
+        try:
+            requests.get(WHISPER_SERVER_URL, timeout=1)
+            return True
+        except Exception:
+            time.sleep(0.5)
+    # не піднявся — не лишаємо його висіти з моделлю у VRAM
+    stop_whisper_server()
+    return False
+
+def stop_whisper_server():
+    global _whisper_server_proc
+    if _whisper_server_proc is None:
+        return
+    proc, _whisper_server_proc = _whisper_server_proc, None
+    proc.terminate()
+    try:
+        proc.wait(timeout=5)
+    except Exception:
+        proc.kill()
+
+atexit.register(stop_whisper_server)
+
+# ── Бекенди транскрибації ─────────────────────────────────────────────────────
+USE_GPU_BACKEND       = False
+USE_MOONSHINE_BACKEND = False
+USE_PARAKEET_BACKEND  = False
+cpu_model             = None
+moonshine_transcriber = None
+
+def load_cpu_model(size):
+    from faster_whisper import WhisperModel
+    return WhisperModel(size, device="cpu", compute_type="int8", cpu_threads=6)
+
+def load_moonshine_model(language):
+    """Наразі для української офіційно доступний лише розмір BASE."""
+    model_path, model_arch = get_model_for_language(
+        wanted_language=language, wanted_model_arch=ModelArch.BASE
+    )
+    return MoonshineTranscriber(model_path=model_path, model_arch=model_arch)
+
+def transcribe_gpu(audio_f32, language):
+    """whisper-server через HTTP — модель лишається в VRAM, без перезавантаження."""
+    with _gpu_lock:
+        try:
+            wav = wav_bytes(audio_f32)
+            files = {"file": ("audio.wav", wav, "audio/wav")}
+            data  = {"language": language, "response_format": "json"}
+            resp  = _http.post(f"{WHISPER_SERVER_URL}/inference", files=files, data=data, timeout=30)
+            if resp.status_code == 200:
+                return resp.json().get("text", "").strip()
+            print(f"{RED}[GPU]{RESET} HTTP {resp.status_code}: {resp.text}")
+            return ""
+        except Exception as e:
+            print(f"{RED}[GPU]{RESET} {e}")
+            return ""
+
+def transcribe_cpu(audio_f32, language):
+    segments, _ = cpu_model.transcribe(audio_f32, beam_size=1, language=language)
+    return "".join([s.text for s in segments]).strip()
+
+def transcribe_parakeet(audio_f32, language):
+    """Parakeet TDT 0.6B v3 через довгоживучий parakeet-serve — модель лишається
+    у VRAM між викликами, без перезавантаження на кожен шматок аудіо."""
+    with _parakeet_lock:
+        try:
+            tid  = threading.get_ident()
+            path = f"/tmp/vrc_parakeet_{tid}.wav"
+            wav = wav_bytes(audio_f32)
+            with open(path, "wb") as f:
+                f.write(wav.read())
+
+            _parakeet_proc.stdin.write(path + "\n")
+            _parakeet_proc.stdin.flush()
+
+            lines = []
+            while True:
+                out_line = _parakeet_proc.stdout.readline()
+                if not out_line:
+                    break  # процес помер
+                out_line = out_line.rstrip("\n")
+                if out_line == "###END###":
+                    break
+                if out_line:
+                    lines.append(out_line)
+
+            # Останню фразу лишаємо на диску — для діагностики «нічого не
+            # розпізнає»: її можна прослухати або прогнати через parakeet вручну.
+            try:
+                os.replace(path, "/tmp/vrc_parakeet_last.wav")
+            except Exception:
+                pass
+            return " ".join(lines).strip()
+        except Exception as e:
+            print(f"{RED}[Parakeet]{RESET} {e}")
+            return ""
+
+def transcribe_moonshine_fn(audio_f32, language):
+    try:
+        audio_list = audio_f32.tolist() if isinstance(audio_f32, np.ndarray) else list(audio_f32)
+        result = moonshine_transcriber.transcribe_without_streaming(audio_list, sample_rate=16000)
+        return " ".join(line.text for line in result.lines).strip()
+    except Exception as e:
+        print(f"{RED}[Moonshine]{RESET} {e}")
+        return ""
+
+def transcribe(audio_f32, language):
+    if USE_PARAKEET_BACKEND:
+        return transcribe_parakeet(audio_f32, language)
+    if USE_MOONSHINE_BACKEND:
+        return transcribe_moonshine_fn(audio_f32, language)
+    if USE_GPU_BACKEND:
+        return transcribe_gpu(audio_f32, language)
+    return transcribe_cpu(audio_f32, language)
+
+# ── Прибирання «хвостів» від попереднього запуску ─────────────────────────────
+def kill_stale_processes():
+    """Знімає процеси, що лишились від попереднього запуску.
+
+    Викликати ОБОВ'ЯЗКОВО до старту власних бекендів: раніше цей pkill стояв
+    у блоці __main__, тобто виконувався вже ПІСЛЯ ініціалізації, і бот убивав
+    свій же щойно запущений whisper-server — GPU-режим рапортував «готовий»
+    (перевірка порту встигала пройти), а далі кожен запит падав з ConnectionError.
+    Патерни навмисне прив'язані до шляхів цього проєкту, щоб не зачепити чужі
+    процеси з тими самими назвами.
+    """
+    # Саме subprocess.run, а не os.system: libc-шний system() на час виклику
+    # переводить SIGINT і SIGQUIT у стан «ігнорувати» і не завжди їх повертає —
+    # через це бот переставав реагувати на Ctrl+C і його доводилось убивати.
+    for pattern in (WHISPER_SERVER_BIN, PARAKEET_SERVE_BIN, "pw-record"):
+        subprocess.run(["pkill", "-f", pattern],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    # Окремо — попередня копія САМОГО бота. Вона тримає OSC-порт 9001, і новий
+    # запуск через це лишається без зв'язку з VRChat: стан мікрофона ніколи не
+    # приходить, is_vrc_muted назавжди True, і бот мовчки викидає все аудіо.
+    me = os.getpid()
+    found = subprocess.run(["pgrep", "-f", os.path.basename(__file__)],
+                           capture_output=True, text=True)
+    killed_copy = False
+    for line in found.stdout.split():
+        pid = int(line)
+        if pid == me:
+            continue
+        print(f"{YELLOW}[Система]{RESET} Знімаю попередню копію бота (PID {pid}) — "
+              f"вона тримає порт {LISTEN_PORT}.")
+        try:
+            os.kill(pid, signal.SIGTERM)
+            killed_copy = True
+        except OSError:
+            pass
+
+    # чекаємо, поки звільняться обидва порти: whisper-server і OSC. Інакше наш
+    # процес тихо не стане на них і бот буде «живий, але глухий».
+    # OSC-порт чекаємо лише якщо справді знімали копію бота: інакше його може
+    # законно тримати інша програма, і чекати марно (бот тоді стане на fallback).
+    ports = [(WHISPER_SERVER_HOST, WHISPER_SERVER_PORT)]
+    if killed_copy:
+        ports.append((VRC_IP, LISTEN_PORT))
+    for host, port in ports:
+        for _ in range(24):
+            udp = port == LISTEN_PORT
+            sock = socket.socket(socket.AF_INET,
+                                 socket.SOCK_DGRAM if udp else socket.SOCK_STREAM)
+            try:
+                sock.bind((host, port))
+                break
+            except OSError:
+                time.sleep(0.25)
+            finally:
+                sock.close()
+
+kill_stale_processes()
+
+# ── Ініціалізація ─────────────────────────────────────────────────────────────
+print(f"\n{CYAN}[Параметри запуску]{RESET} "
+      f"Мова: {YELLOW}{SRC_LANG.upper()} ➔ {DEST_LANG.upper()}{RESET} | "
+      f"Поріг шуму: {YELLOW}{SILENCE_THRESHOLD}{RESET}")
+print(f"{CYAN}[Параметри запуску]{RESET} "
+      f"Модель: {YELLOW}{MODEL_SIZE.upper()}{RESET} | "
+      f"Режим: {GREEN}{BOT_MODE.upper()}{RESET} | "
+      f"Пристрій: {YELLOW}{DEVICE.upper()}{RESET}\n")
+
+if DEVICE == "parakeet":
+    if not os.path.exists(PARAKEET_SERVE_BIN):
+        print(f"{RED}[Parakeet]{RESET} parakeet-serve не знайдено: {PARAKEET_SERVE_BIN}")
+        print(f"{YELLOW}[Parakeet]{RESET} Fallback на CPU...")
+        DEVICE = "cpu"
+    elif not os.path.exists(parakeet_model_file(MODEL_SIZE)):
+        print(f"{RED}[Parakeet]{RESET} Модель не знайдена: {parakeet_model_file(MODEL_SIZE)}")
+        print(f"{YELLOW}[Parakeet]{RESET} Fallback на CPU...")
+        DEVICE = "cpu"
+    else:
+        print(f"{CYAN}[Parakeet]{RESET} Запуск parakeet-serve і завантаження моделі у VRAM...")
+        if start_parakeet_serve(MODEL_SIZE):
+            USE_PARAKEET_BACKEND = True
+            print(f"{GREEN}[Parakeet]{RESET} Готовий (TDT 0.6B v3, GPU/Vulkan, мультимовний)! Модель у VRAM.")
+            print(f"{GREEN}[Система]{RESET} Активний бекенд: "
+                  f"{GREEN}Parakeet TDT 0.6B v3 (GPU/Vulkan){RESET}\n")
+        else:
+            print(f"{RED}[Parakeet]{RESET} parakeet-serve не відповів вчасно.")
+            print(f"{YELLOW}[Parakeet]{RESET} Fallback на CPU...")
+
+if DEVICE == "moonshine":
+    if MoonshineTranscriber is None:
+        print(f"{RED}[Moonshine]{RESET} Пакет 'moonshine-voice' не встановлено (pip install moonshine-voice).")
+        print(f"{YELLOW}[Moonshine]{RESET} Fallback на CPU (faster-whisper)...")
+        DEVICE = "cpu"
+    else:
+        print(f"{CYAN}[Moonshine]{RESET} Завантаження моделі '{SRC_LANG}' (base)...")
+        try:
+            moonshine_transcriber = load_moonshine_model(SRC_LANG)
+            USE_MOONSHINE_BACKEND = True
+            print(f"{GREEN}[Moonshine]{RESET} Модель готова!")
+            print(f"{GREEN}[Система]{RESET} Активний бекенд: "
+                  f"{GREEN}Moonshine ({SRC_LANG}-base, CPU/ONNX){RESET}\n")
+        except Exception as e:
+            print(f"{RED}[Moonshine]{RESET} Помилка завантаження: {e}")
+            print(f"{YELLOW}[Moonshine]{RESET} Fallback на CPU (faster-whisper)...")
+            DEVICE = "cpu"
+
+if DEVICE == "gpu":
+    if requests is None:
+        print(f"{RED}[GPU]{RESET} Бракує пакету 'requests' (pip install requests).")
+        print(f"{YELLOW}[GPU]{RESET} Fallback на CPU...")
+        DEVICE = "cpu"
+    elif not os.path.exists(WHISPER_SERVER_BIN):
+        print(f"{RED}[GPU]{RESET} whisper-server не знайдено: {WHISPER_SERVER_BIN}")
+        print(f"{YELLOW}[GPU]{RESET} Fallback на CPU...")
+        DEVICE = "cpu"
+    elif not os.path.exists(model_file(MODEL_SIZE)):
+        print(f"{RED}[GPU]{RESET} Модель не знайдена: {model_file(MODEL_SIZE)}")
+        print(f"{YELLOW}[GPU]{RESET} Fallback на CPU...")
+        DEVICE = "cpu"
+    else:
+        print(f"{CYAN}[GPU]{RESET} Запуск whisper-server (Vulkan) і завантаження моделі у VRAM...")
+        if start_whisper_server():
+            USE_GPU_BACKEND = True
+            print(f"{GREEN}[GPU]{RESET} whisper-server готовий! Модель у VRAM, перезавантаження більше не потрібне.")
+            print(f"{GREEN}[Система]{RESET} Активний бекенд: "
+                  f"{GREEN}GPU (whisper-server / Vulkan){RESET}\n")
+        else:
+            print(f"{RED}[GPU]{RESET} whisper-server не відповів вчасно.")
+            print(f"{YELLOW}[GPU]{RESET} Fallback на CPU...")
+
+if not USE_GPU_BACKEND and not USE_MOONSHINE_BACKEND and not USE_PARAKEET_BACKEND:
+    # Назви моделей parakeet/moonshine не існують для faster-whisper: якщо ми
+    # сюди потрапили через fallback, MODEL_SIZE треба замінити на реальний
+    # розмір whisper, інакше «fallback на CPU» гарантовано падає з помилкою.
+    WHISPER_SIZES = {"tiny", "tiny.en", "base", "base.en", "small", "small.en",
+                     "medium", "medium.en", "large-v1", "large-v2", "large-v3",
+                     "large", "large-v3-turbo", "turbo", "distil-large-v3"}
+    if MODEL_SIZE not in WHISPER_SIZES:
+        print(f"{YELLOW}[CPU]{RESET} Модель '{MODEL_SIZE}' не існує для faster-whisper — "
+              f"беремо '{CPU_FALLBACK_MODEL}'.")
+        MODEL_SIZE = CPU_FALLBACK_MODEL
+    print(f"{CYAN}[Whisper]{RESET} Завантаження CPU моделі '{MODEL_SIZE}'...")
+    try:
+        cpu_model = load_cpu_model(MODEL_SIZE)
+        print(f"{GREEN}[Система]{RESET} Активний бекенд: "
+              f"{YELLOW}CPU (faster-whisper){RESET}\n")
+    except Exception as e:
+        print(f"{RED}[Помилка]{RESET} {e}")
+        sys.exit(1)
+
+# ── VRChat ────────────────────────────────────────────────────────────────────
+client        = udp_client.SimpleUDPClient(VRC_IP, SEND_PORT)
+translator    = Translator()
+is_vrc_muted     = True
+_osc_seen        = False   # чи прийшло хоч одне повідомлення від VRChat
+msg_queue        = queue.Queue()
+words_buffer     = []
+chunk_counter    = 0
+shown_word_count = 0   # скільки слів поточної фрази вже показано в чатбоксі
+
+# ── Режим «канал» (для osc-chatbox) ──────────────────────────────────────────
+# Коли бот запущений як дочірній процес osc-chatbox, у чатбокс має писати рівно
+# один процес — інакше два джерела перебивають одне одного. Тому в цьому режимі
+# ми не чіпаємо OSC взагалі, а віддаємо структуровані рядки в stdout; хто їх
+# читає — той і вирішує, як показувати.
+def emit(payload):
+    """Один JSON-рядок у stdout. Пишемо і флашимо одразу — читач блокується."""
+    try:
+        sys.stdout.write(json.dumps(payload, ensure_ascii=False) + "\n")
+        sys.stdout.flush()
+    except Exception:
+        pass
+
+def send_to_vrc(text):
+    if PIPE_MODE:
+        # Порожній рядок — команда прибрати чатбокс.
+        emit({"t": "clear"} if not text else {"t": "raw", "text": text})
+        return
+    try:
+        client.send_message("/chatbox/input", [text, True, False])
+    except Exception:
+        pass
+
+def status(state, text=""):
+    """Повідомити батьківський процес про стан (готовий / помилка / мікрофон)."""
+    if PIPE_MODE:
+        emit({"t": "status", "state": state, "text": text})
+
+def send_segment(translated, original, index=None, total=None, final=False):
+    """Структурований варіант: адресат сам вирішує, як це відформатувати."""
+    if PIPE_MODE:
+        emit({
+            "t": "line",
+            "tr": translated,
+            "src": original,
+            "i": index,
+            "n": total,
+            "final": final,
+        })
+        return False   # текст у чатбокс не пішов — це зробить osc-chatbox
+    return True
+
+def split_text_by_words(text, words_per_chunk=6):
+    words  = text.split(" ")
+    chunks = []
+    for i in range(0, len(words), words_per_chunk):
+        chunk = " ".join(words[i:i + words_per_chunk])
+        if chunk.strip():
+            chunks.append(chunk.strip())
+    return chunks
+
+def adaptive_delay(base_delay, backlog, min_delay):
+    if backlog <= 0:
+        return base_delay
+    factor = BACKLOG_DECAY ** backlog
+    return max(min_delay, base_delay * factor)
+
+# ── Режим рації ───────────────────────────────────────────────────────────────
+def queue_worker_ptt():
+    while True:
+        try:
+            full_user_text = msg_queue.get()
+            uk_chunks    = split_text_by_words(full_user_text, words_per_chunk=6)
+            total_chunks = len(uk_chunks)
+            prefix = f"🌐 [{SRC_LANG.upper()}➔{DEST_LANG.upper()}]"
+            for i, uk_text in enumerate(uk_chunks):
+                try:
+                    en_text = translator.translate(uk_text, src=SRC_LANG, dest=DEST_LANG).text
+                except Exception:
+                    en_text = uk_text
+                if total_chunks > 1:
+                    display_text = f"[{i+1}/{total_chunks}] {prefix} {en_text}\n↳ ({uk_text})"
+                else:
+                    display_text = f"{prefix} {en_text}\n↳ ({uk_text})"
+                if send_segment(en_text, uk_text, i + 1, total_chunks, final=True):
+                    print(f"{GREEN}[VRChat Рація] ➔{RESET}\n{display_text}")
+                    send_to_vrc(display_text)
+
+                base = DELAY_DISPLAY if total_chunks == 1 else 4.0
+                backlog = msg_queue.qsize()
+                delay = adaptive_delay(base, backlog, MIN_CHUNK_DELAY)
+                time.sleep(delay)
+            send_to_vrc("")
+            msg_queue.task_done()
+        except Exception as e:
+            print(f"Помилка черги: {e}")
+            time.sleep(1)
+
+# ── Реальний час ──────────────────────────────────────────────────────────────
+def process_words_dynamic(new_text, is_final=False):
+    global words_buffer, chunk_counter, shown_word_count
+    if not new_text.strip():
+        return
+    all_words = [w for w in new_text.strip().split(" ") if w]
+    # Бекенд щоразу повертає транскрипт ВСІЄЇ фрази з початку (не тільки нову
+    # частину), тому беремо в роботу лише слова понад те, що вже показали —
+    # інакше одні й ті самі слова виводяться в чатбокс повторно.
+    #
+    # Останнє слово проміжного проходу навмисно НЕ забираємо: межа вікна
+    # (кожні 3 с) майже завжди ріже слово посеред звучання, і модель повертає
+    # огризок («скарб» -> «с»). Показане слово вже не відкликається, тож
+    # огризок лишався б у чатбоксі назавжди. Притримуємо його до наступного
+    # проходу, де воно вже дозвучало; фінальний прохід забирає все.
+    usable = all_words if is_final else all_words[:-1]
+    new_words = usable[shown_word_count:]
+    if not new_words and not is_final:
+        return
+    shown_word_count = len(usable)
+    words_buffer.extend(new_words)
+    prefix        = f"🌐 [{SRC_LANG.upper()}➔{DEST_LANG.upper()}]"
+    WORDS_PER_BOX = 6
+    while len(words_buffer) >= WORDS_PER_BOX or (is_final and len(words_buffer) > 0):
+        take          = WORDS_PER_BOX if len(words_buffer) >= WORDS_PER_BOX else len(words_buffer)
+        chunk_words   = words_buffer[:take]
+        words_buffer  = words_buffer[take:]
+        uk_segment    = " ".join(chunk_words)
+        chunk_counter += 1
+        try:
+            en_segment = translator.translate(uk_segment, src=SRC_LANG, dest=DEST_LANG).text
+        except Exception:
+            en_segment = uk_segment
+        if is_final and len(words_buffer) == 0 and chunk_counter == 1:
+            display_text = f"{prefix} {en_segment}\n↳ ({uk_segment})"
+        else:
+            display_text = f"[{chunk_counter}] {prefix} {en_segment}\n↳ ({uk_segment})"
+        if send_segment(en_segment, uk_segment, chunk_counter, None,
+                        final=is_final and not words_buffer):
+            print(f"{GREEN}[VRChat Реальний Час]{RESET}\n{display_text}")
+            send_to_vrc(display_text)
+
+        backlog = _transcribe_queue.qsize()
+        delay = adaptive_delay(MAX_CHUNK_DELAY, backlog, MIN_CHUNK_DELAY)
+        time.sleep(delay)
+    if is_final:
+        backlog = _transcribe_queue.qsize()
+        delay = adaptive_delay(MAX_FINAL_DELAY, backlog, MIN_FINAL_DELAY)
+        time.sleep(delay)
+        send_to_vrc("")
+        chunk_counter    = 0
+        shown_word_count = 0
+        words_buffer.clear()
+
+# ── Черга транскрибації ────────────────────────────────────────────────────────
+_transcribe_queue = queue.Queue()
+
+def transcribe_worker():
+    while True:
+        try:
+            audio_bytes, is_final = _transcribe_queue.get()
+            arr  = np.frombuffer(audio_bytes, dtype=np.int16).astype(np.float32) / 32768.0
+            _t0 = time.time()
+            text = transcribe(arr, SRC_LANG)
+            _elapsed = time.time() - _t0
+            audio_sec = len(arr) / 16000.0
+            print(f"{CYAN}[Час обробки]{RESET} {_elapsed:.2f}с  "
+                  f"(аудіо: {audio_sec:.1f}с, RTF: {_elapsed/audio_sec:.2f}x)")
+            # У режимі каналу самі переклади в лог не друкуються (їх показує
+            # osc-chatbox), тож без цього рядка не видно, чи бекенд узагалі
+            # повернув текст, чи порожнечу.
+            if is_final:
+                if text.strip():
+                    print(f"{GREEN}[Почуто]{RESET} {text}")
+                else:
+                    print(f"{YELLOW}[Почуто]{RESET} (порожньо — бекенд не повернув тексту; "
+                          f"фраза збережена в /tmp/vrc_parakeet_last.wav)")
+            if BOT_MODE == "realtime":
+                process_words_dynamic(text, is_final=is_final)
+            else:
+                if is_final and len(text) > 1:
+                    print(f"{CYAN}[Почуто рацією]{RESET} {text}")
+                    msg_queue.put(text)
+            _transcribe_queue.task_done()
+        except Exception as e:
+            print(f"Помилка транскрибації: {e}")
+            time.sleep(0.1)
+
+# ── Основний цикл ─────────────────────────────────────────────────────────────
+def voice_recognition_loop():
+    global is_vrc_muted
+
+    t_worker = threading.Thread(target=transcribe_worker, daemon=True)
+    t_worker.start()
+
+    cmd = [
+        "pw-record",
+        # --raw обов'язковий: з PipeWire 1.6.11 pw-record у stdout пише не
+        # сирий PCM, а AU-файл (.snd) — 24 байти заголовка і BIG-endian семпли.
+        # Без цього бот читав байти задом наперед і подавав у модель шум.
+        "--raw",
+        "--format=s16", "--rate=16000", "--channels=1",
+        # Звідки брати звук. За замовчуванням — вихід EasyEffects (там шумодав
+        # і нормалізація); якщо такого вузла немає, PipeWire сам падає на
+        # мікрофон за замовчуванням. Інше джерело — через VRC_MIC_TARGET
+        # (назва вузла з `pw-cli ls Node`), порожнє значення = мікрофон системи.
+        *(["--target", MIC_TARGET] if MIC_TARGET else []),
+        "-"
+    ]
+    process = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+
+    CHUNK_SIZE           = 1024 * 2
+    MAX_SILENCE_BYTES    = int(16000 * 2 * 0.5)
+    # Довший поріг = менше галюцинацій на коротких шматках і менше "дрейфу"
+    # вже показаних слів між оновленнями (модель щоразу перерахунковує весь
+    # накопичений буфер заново, тому короткі, часті апдейти шкодять якості).
+    if USE_MOONSHINE_BACKEND:
+        STREAM_TRIGGER_BYTES = int(16000 * 2 * 4.0)
+    else:
+        STREAM_TRIGGER_BYTES = int(16000 * 2 * 3.0)
+
+    speech_buffer    = bytearray()
+    silence_counter  = 0
+    is_speaking      = False
+    last_stream_size = 0
+
+    # Мінімальна довжина фрази перед відправкою на розпізнавання. Занадто
+    # короткі шматки (шум/дихання/випадковий писк понад поріг гучності)
+    # плутають Parakeet — мультимовна модель автовизначає мову на кожному
+    # шматку окремо, і на короткому/нечіткому фрагменті іноді "вгадує"
+    # не ту мову (звідси випадкові англійські фрази при розмові українською).
+    MIN_SPEECH_BYTES = int(16000 * 2 * 1.0)  # 1.0 секунда
+
+    if USE_PARAKEET_BACKEND:
+        backend_label = f"{GREEN}Parakeet TDT 0.6B v3 (GPU/Vulkan){RESET}"
+    elif USE_MOONSHINE_BACKEND:
+        backend_label = f"{GREEN}Moonshine ({SRC_LANG}-base, CPU/ONNX){RESET}"
+    elif USE_GPU_BACKEND:
+        backend_label = f"{GREEN}GPU (whisper-server / Vulkan){RESET}"
+    else:
+        backend_label = f"{YELLOW}CPU (faster-whisper){RESET}"
+
+    print(f"{CYAN}=========================================================================={RESET}")
+    print(f"🎙  {GREEN}ШІ-ПЕРЕКЛАДАЧ ГОТОВИЙ ДО РОБОТИ.{RESET}")
+    print(f"⚙  Режим: {YELLOW}{BOT_MODE.upper()}{RESET}  |  Пристрій: {backend_label}")
+    print(f"{CYAN}=========================================================================={RESET}")
+    print(f"{YELLOW}[VRChat]{RESET} Стартовий стан мікрофона — {RED}ВИМКНЕНО{RESET}. "
+          f"Перемкни його в грі (V), щоб бот почав слухати.\n")
+    status("ready", re.sub(r"\033\[[0-9;]*m", "", backend_label))
+
+    while True:
+        try:
+            data = process.stdout.read(CHUNK_SIZE)
+            if not data:
+                time.sleep(0.01)
+                continue
+
+            if is_vrc_muted and not is_speaking:
+                speech_buffer.clear()
+                last_stream_size = 0
+                continue
+
+            audio_chunk = np.frombuffer(data, dtype=np.int16, count=len(data)//2)
+            max_volume = np.abs(audio_chunk).max() if audio_chunk.size else 0
+
+            if max_volume > SILENCE_THRESHOLD and not is_vrc_muted:
+                if not is_speaking:
+                    print(f"{YELLOW}[Голос]{RESET} Запис фрази...")
+                    is_speaking = True
+                speech_buffer.extend(data)
+                silence_counter = 0
+
+                if BOT_MODE == "realtime":
+                    if len(speech_buffer) - last_stream_size >= STREAM_TRIGGER_BYTES:
+                        if _transcribe_queue.qsize() < 2:
+                            last_stream_size = len(speech_buffer)
+                            _transcribe_queue.put((bytes(speech_buffer), False))
+                        else:
+                            last_stream_size = len(speech_buffer)
+            else:
+                if is_speaking:
+                    speech_buffer.extend(data)
+                    silence_counter += len(data)
+
+                    if silence_counter >= MAX_SILENCE_BYTES or is_vrc_muted:
+                        raw_bytes        = bytes(speech_buffer)
+                        speech_buffer.clear()
+                        is_speaking      = False
+                        silence_counter  = 0
+                        last_stream_size = 0
+                        if len(raw_bytes) < MIN_SPEECH_BYTES:
+                            print(f"{YELLOW}[Голос]{RESET} Фраза занадто коротка "
+                                  f"({len(raw_bytes)/(16000*2):.2f}с) — ігноруємо (шум/писк).")
+                        else:
+                            print(f"{YELLOW}[Голос]{RESET} Фраза записана, відправляємо на обробку...")
+                            _transcribe_queue.put((raw_bytes, True))
+
+        except KeyboardInterrupt:
+            print(f"\n{YELLOW}[Система]{RESET} Зупинка.")
+            stop_whisper_server()
+            stop_parakeet_serve()
+            sys.exit(0)
+        except Exception as e:
+            print(f"Помилка циклу: {e}")
+            time.sleep(0.1)
+
+# ── OSC ───────────────────────────────────────────────────────────────────────
+def mute_handler(address, *args):
+    global is_vrc_muted, _osc_seen
+    _osc_seen = True
+    try:
+        is_vrc_muted = args[0]
+        if is_vrc_muted:
+            print(f"{RED}[VRChat] 🤐 Мікрофон ВИМКНЕНО.{RESET}")
+        else:
+            print(f"{GREEN}[VRChat] 🎙  Мікрофон УВІМКНЕНО.{RESET}")
+        status("mic", "muted" if is_vrc_muted else "live")
+    except Exception:
+        pass
+
+def _udp_port_owner(port):
+    """Хто тримає UDP-порт — для зрозумілого повідомлення (через ss)."""
+    try:
+        out = subprocess.run(["ss", "-lunpH", f"sport = :{port}"],
+                             capture_output=True, text=True, timeout=2).stdout
+        m = re.search(r'\(\("([^"]+)",pid=(\d+)', out)
+        if m:
+            name, pid = m.group(1), m.group(2)
+            try:
+                cmd = open(f"/proc/{pid}/cmdline", "rb").read().replace(b"\0", b" ").decode().strip()
+            except OSError:
+                cmd = name
+            return f"{cmd} (PID {pid})"
+    except Exception:
+        pass
+    return None
+
+def start_osc_server():
+    disp = dispatcher.Dispatcher()
+    disp.map("/avatar/parameters/MuteSelf", mute_handler)
+    errors = []
+    for port in (LISTEN_PORT, LISTEN_PORT_FALLBACK):
+        try:
+            server = osc_server.ThreadingOSCUDPServer((VRC_IP, port), disp)
+        except OSError as e:
+            errors.append((port, e))
+            continue
+        if port != LISTEN_PORT:
+            owner = _udp_port_owner(LISTEN_PORT) or "інша програма"
+            print(f"{YELLOW}[OSC]{RESET} Порт {LISTEN_PORT} зайняв {CYAN}{owner}{RESET} — "
+                  f"слухаю {CYAN}{port}{RESET}.")
+            print(f"{YELLOW}[OSC]{RESET} Стан мікрофона прийде, лише якщо та програма "
+                  f"пересилає пакети VRChat на {port} (vrscale daemon це робить).")
+        server.serve_forever()
+        return
+    # Без OSC бот не дізнається стан мікрофона й лишиться назавжди
+    # «замкненим» — працювати далі немає сенсу, тому падаємо гучно.
+    print(f"\n{RED}=========================================================================={RESET}")
+    for port, e in errors:
+        owner = _udp_port_owner(port)
+        print(f"{RED}[OSC]{RESET} Не вдалось зайняти порт {port}: {e}"
+              + (f" — його тримає {CYAN}{owner}{RESET}" if owner else ""))
+    print(f"{YELLOW}[OSC]{RESET} Перевір: {CYAN}ss -lunp | grep -E '{LISTEN_PORT}|{LISTEN_PORT_FALLBACK}'{RESET}")
+    print(f"{RED}[OSC]{RESET} Без цього порту стан мікрофона з VRChat не приходить "
+          f"і бот нічого не розпізнає — зупиняюсь.")
+    print(f"{RED}=========================================================================={RESET}\n")
+    os.kill(os.getpid(), signal.SIGTERM)
+
+def warn_if_no_osc():
+    """VRChat міг не надіслати MuteSelf — напр. OSC вимкнено в самій грі.
+
+    Стан за замовчуванням — «мікрофон вимкнено», тож бот у цьому разі мовчить,
+    і зовні це виглядає як «нічого не працює». Краще сказати про це прямо.
+    """
+    time.sleep(20)
+    if not _osc_seen:
+        print(f"\n{YELLOW}[OSC]{RESET} За 20 с не прийшло жодного "
+              f"/avatar/parameters/MuteSelf — стан мікрофона досі невідомий, "
+              f"тому бот вважає його {RED}ВИМКНЕНИМ{RESET} і мовчить.")
+        print(f"{YELLOW}[OSC]{RESET} 1) Найпростіше: {CYAN}перемкни мікрофон у грі "
+              f"(V){RESET} — VRChat шле цей параметр лише коли він ЗМІНЮЄТЬСЯ.")
+        print(f"{YELLOW}[OSC]{RESET} 2) Якщо не допомогло — увімкни OSC: Radial Menu ➔ "
+              f"Options ➔ OSC ➔ Enable, потім {CYAN}Reset Config{RESET}.\n")
+
+# ── Коректне завершення ───────────────────────────────────────────────────────
+def _shutdown(signum, frame):
+    print(f"\n{YELLOW}[Система]{RESET} Сигнал {signum} — зупиняємось.")
+    sys.exit(0)  # піднімає SystemExit -> відпрацьовують atexit-хендлери
+
+# ── Точка входу ───────────────────────────────────────────────────────────────
+if __name__ == "__main__":
+    signal.signal(signal.SIGINT,  _shutdown)
+    signal.signal(signal.SIGTERM, _shutdown)
+    signal.signal(signal.SIGHUP,  _shutdown)
+    if BOT_MODE == "push_to_talk":
+        threading.Thread(target=queue_worker_ptt, daemon=True).start()
+        time.sleep(0.1)
+
+    threading.Thread(target=start_osc_server, daemon=True).start()
+    threading.Thread(target=warn_if_no_osc, daemon=True).start()
+    time.sleep(0.1)
+
+    voice_recognition_loop()

@@ -1,0 +1,7 @@
+/target
+# залишки makepkg (див. попередження про BUILDDIR у PKGBUILD)
+/pkg
+/src/osc-chatbox
+/osc-chatbox/
+*.pkg.tar.zst
+*.qml.bak
