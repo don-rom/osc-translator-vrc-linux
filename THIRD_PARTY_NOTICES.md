@@ -9,10 +9,9 @@ governed by its own license.
 
 | Component | Where | License | Notes |
 |---|---|---|---|
-| osc-chatbox (original) | `osc-chatbox/` | MIT (declared in upstream `PKGBUILD`) | © lemonxah, <https://github.com/lemonxah/osc-chatbox>. Upstream has no separate LICENSE file; the MIT declaration in its `PKGBUILD` is the basis for this fork. The icon `osc-chatbox.png` comes from upstream. |
-| parakeet-serve | `VRC-Translator/parakeet-serve/` | MIT | Written for this project as an example program for whisper.cpp; links against whisper.cpp / ggml (MIT, © The ggml authors). |
+| parakeet-serve | `parakeet-serve/` | MIT | Written for this project as an example program for whisper.cpp; links against whisper.cpp / ggml (MIT, © The ggml authors). |
 
-## Fetched or built by `VRC-Translator/setup.sh`
+## Fetched or built by `setup.sh`
 
 | Component | License | Source |
 |---|---|---|
@@ -50,20 +49,13 @@ The translator calls Google Translate through the unofficial `googletrans`
 library. This is not an official Google API and is subject to Google's terms of
 service; it may stop working or be rate-limited at any time.
 
-## Rust crates (osc-chatbox)
+## System libraries (used at runtime, not distributed)
 
-All crates in `osc-chatbox/Cargo.lock` are under permissive licenses
-(MIT, Apache-2.0, MIT OR Apache-2.0, Zlib, Unlicense, Unicode-3.0, BSD).
-Run `cargo about` or `cargo license` for a full list.
-
-## System libraries (linked dynamically, not distributed)
-
-Qt 6 (qtbase, qtdeclarative) — LGPL-3.0 / GPL; PipeWire — MIT;
-Vulkan loader — Apache-2.0; OpenSSL — Apache-2.0.
+PipeWire (`pw-record`) — MIT; Vulkan loader — Apache-2.0.
 
 ## Benchmark data
 
-`VRC-Translator/bench/results/*.json` contain reference transcripts from the
+`bench/results/*.json` contain reference transcripts from the
 Google FLEURS dataset (uk_ua), licensed **CC-BY-4.0**,
 <https://huggingface.co/datasets/google/fleurs>. The audio itself is not in the
 repository; `bench/common.py` reads it from `FLEURS_DIR`.
