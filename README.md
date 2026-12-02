@@ -5,20 +5,15 @@
 Голосовий перекладач і чатбокс для VRChat під Linux. Ви говорите в мікрофон
 українською (чи іншою мовою), а в чатбоксі над головою з'являється переклад.
 
-| Тека | Що це |
-|---|---|
-| [`VRC-Translator/`](VRC-Translator) | Перекладач на Python: мікрофон (PipeWire) → розпізнавання мовлення (Parakeet / Whisper / Moonshine) → Google Translate → чатбокс VRChat |
-| [`osc-chatbox/`](osc-chatbox) | GUI на Rust + Qt 6/QML: чатбокс, статус, метрики системи, музика, AFK, а також запуск і керування перекладачем |
+Мікрофон (PipeWire) → розпізнавання мовлення (Parakeet / Whisper / Moonshine) →
+Google Translate → чатбокс VRChat. Перекладач працює сам по собі, з терміналу
+(`start.sh`).
 
-Перекладач працює і сам по собі (`start.sh` у терміналі), і з вкладки
-«Перекладач» в osc-chatbox. У другому випадку в чатбокс пише лише один процес,
-тож два джерела не перебивають одне одного. osc-chatbox не обов'язковий.
-
-**osc-chatbox** це модифікована версія
-[OSC Chatbox від lemonxah](https://github.com/lemonxah/osc-chatbox): з
-покращеним інтерфейсом і виправленнями, а також з новою вкладкою
-«Перекладач», графічним інтерфейсом для керування VRC-Translator (вибір
-бекенда, моделі й мов, запуск і зупинка, статус і розпізнаний текст).
+Є й необов'язковий GUI: **[osc-chatbox](https://github.com/don-rom/osc-chatbox)**,
+модифікована версія [OSC Chatbox від lemonxah](https://github.com/lemonxah/osc-chatbox)
+з вкладкою «Перекладач». Він запускає цей перекладач сам і показує переклад
+разом зі статусом, музикою тощо. Тоді в чатбокс пише лише один процес, тож два
+джерела не перебивають одне одного. osc-chatbox живе в окремому репозиторії.
 
 > [!IMPORTANT]
 > **Перевірено лише на Arch Linux з відеокартою AMD Radeon RX 9060 XT
@@ -42,7 +37,7 @@
 6. [Крок 4. Налаштування VRChat](#крок-4-налаштування-vrchat)
 7. [Крок 5. Мікрофон](#крок-5-мікрофон)
 8. [Крок 6. Перший запуск](#крок-6-перший-запуск)
-9. [Крок 7 (необов'язковий). osc-chatbox](#крок-7-необовязковий-osc-chatbox)
+9. [Крок 7 (необов'язковий). GUI osc-chatbox](#крок-7-необовязковий-gui-osc-chatbox)
 10. [OSC-порти і сумісність з іншими OSC-програмами](#osc-порти-і-сумісність-з-іншими-osc-програмами)
 11. [Бекенди і моделі](#бекенди-і-моделі)
 12. [Запуск вручну і змінні середовища](#запуск-вручну-і-змінні-середовища)
@@ -156,7 +151,7 @@ Fedora `sudo dnf install python3.12`. Будь-який інший шлях мо
 
 ```bash
 git clone https://github.com/don-rom/osc-translator-vrc-linux.git ~/osc-translator-vrc-linux
-cd ~/osc-translator-vrc-linux/VRC-Translator
+cd ~/osc-translator-vrc-linux
 ./setup.sh
 ```
 
@@ -225,7 +220,7 @@ VRC_MIC_TARGET= ./start.sh
 ## Крок 6. Перший запуск
 
 ```bash
-cd ~/osc-translator-vrc-linux/VRC-Translator
+cd ~/osc-translator-vrc-linux
 ./start.sh
 ```
 
@@ -252,63 +247,17 @@ cd ~/osc-translator-vrc-linux/VRC-Translator
 
 Зупинка: `Ctrl+C`.
 
-## Крок 7 (необов'язковий). osc-chatbox
+## Крок 7 (необов'язковий). GUI osc-chatbox
 
-GUI з чатбоксом, статусом, музикою, метриками системи і кнопкою запуску
-перекладача.
+[osc-chatbox](https://github.com/don-rom/osc-chatbox) це GUI з чатбоксом,
+статусом, музикою, метриками системи і вкладкою «Перекладач» для керування цим
+перекладачем (бекенд, модель, мови, запуск і зупинка). Встановлення описано в
+його README.
 
-Потрібні Rust (stable) і Qt 6 з модулями QtQuick, QtQuick.Controls,
-QtQuick.Layouts і QtCore. Rust краще ставити через [rustup](https://rustup.rs),
-бо в репозиторіях деяких дистрибутивів він застарий.
-
-**Arch (перевірено)**, як пакет:
-
-```bash
-sudo pacman -S --needed rust clang qt6-base qt6-declarative pciutils
-# необов'язково: playerctl (поточний трек), xorg-xrandr (частота монітора)
-cd ~/osc-translator-vrc-linux/osc-chatbox
-BUILDDIR=~/.cache/osc-chatbox-build makepkg -fsi
-```
-
-`BUILDDIR` обов'язковий: без нього makepkg кладе `$srcdir` у `./src`, тобто
-прямо в теку з кодом.
-
-**Debian/Ubuntu (не перевірено):**
-
-```bash
-sudo apt install clang qt6-base-dev qt6-declarative-dev qml6-module-qtquick \
-    qml6-module-qtquick-controls qml6-module-qtquick-layouts qml6-module-qtcore \
-    qml6-module-qtquick-templates qml6-module-qtquick-window \
-    qml6-module-qtqml-workerscript pciutils
-```
-
-**Fedora (не перевірено):**
-
-```bash
-sudo dnf install clang qt6-qtbase-devel qt6-qtdeclarative-devel pciutils
-```
-
-Збірка на будь-якому дистрибутиві:
-
-```bash
-cd ~/osc-translator-vrc-linux/osc-chatbox
-cargo build --release
-./target/release/osc-chatbox
-```
-
-Щоб з'явився значок у меню програм (якщо ставили не пакетом Arch):
-
-```bash
-install -Dm755 target/release/osc-chatbox ~/.local/bin/osc-chatbox
-install -Dm644 osc-chatbox.desktop ~/.local/share/applications/osc-chatbox.desktop
-install -Dm644 osc-chatbox.png ~/.local/share/icons/hicolor/256x256/apps/osc-chatbox.png
-```
-
-**Зв'язок із перекладачем.** На вкладці «Перекладач» вкажіть теку
-`VRC-Translator` (якщо репозиторій у `~/osc-translator-vrc-linux`, вона
-підхопиться сама), виберіть бекенд і мови та натисніть запуск. osc-chatbox
-запускає `translate_bot.py` сам, тож `start.sh` у цьому випадку не потрібен.
-Поки перекладач активний, решта модулів мовчить, бо в чатбоксі лише 144 символи.
+Якщо цей репозиторій лежить у `~/osc-translator-vrc-linux` або поруч із
+osc-chatbox, тека підхопиться сама. Інакше вкажіть її на вкладці «Перекладач».
+osc-chatbox запускає `translate_bot.py` сам, тож `start.sh` у цьому випадку не
+потрібен.
 
 ## OSC-порти і сумісність з іншими OSC-програмами
 
@@ -352,8 +301,8 @@ ss -lunp | grep -E ':900[0-2]'
 
 Куди кладуться моделі:
 
-- Parakeet: `VRC-Translator/whisper-cpp-src/models/`
-- Whisper для GPU: `VRC-Translator/whisper-cpp/`
+- Parakeet: `whisper-cpp-src/models/`
+- Whisper для GPU: `whisper-cpp/`
 - faster-whisper: `~/.cache/huggingface/hub/`
 - Moonshine: `~/.cache/moonshine_voice/`
 
@@ -364,7 +313,7 @@ ss -lunp | grep -E ':900[0-2]'
 ### Що показав замір
 
 Бенчмарк на FLEURS uk_ua (30 реплік), режим реального часу, RX 9060 XT.
-Скрипти лежать у [`VRC-Translator/bench/`](VRC-Translator/bench).
+Скрипти лежать у [`bench/`](bench).
 
 | Бекенд | WER | Час на фразу |
 |---|---|---|
@@ -385,7 +334,7 @@ ss -lunp | grep -E ':900[0-2]'
 ## Запуск вручну і змінні середовища
 
 ```bash
-cd ~/osc-translator-vrc-linux/VRC-Translator
+cd ~/osc-translator-vrc-linux
 venv/bin/python translate_bot.py ЧАС МОВА_ГОЛОСУ МОВА_ПЕРЕКЛАДУ ПОРІГ МОДЕЛЬ РЕЖИМ БЕКЕНД
 # приклад:
 venv/bin/python translate_bot.py 12.0 uk en 800 parakeet-tdt-0.6b-v3-q8_0 realtime parakeet
@@ -423,13 +372,28 @@ venv/bin/python translate_bot.py 12.0 uk en 800 parakeet-tdt-0.6b-v3-q8_0 realti
 ```bash
 cd ~/osc-translator-vrc-linux
 git pull
-cd VRC-Translator && ./setup.sh
+./setup.sh
 ```
+
+> [!NOTE]
+> **Якщо ви встановлювали до розділення репозиторію** (коли перекладач лежав у
+> теці `VRC-Translator/`, а поруч був `osc-chatbox/`): після `git pull` код
+> переїхав у корінь, а `venv/`, `whisper-cpp/` і `whisper-cpp-src/` з моделями
+> лишилися в `VRC-Translator/`. Перенесіть їх, щоб не збирати й не качати все
+> заново, а osc-chatbox тепер беріть з
+> [окремого репозиторію](https://github.com/don-rom/osc-chatbox):
+>
+> ```bash
+> cd ~/osc-translator-vrc-linux
+> mv VRC-Translator/venv VRC-Translator/whisper-cpp VRC-Translator/whisper-cpp-src .
+> ```
+>
+> Якщо після перенесення бот не стартує через venv, видаліть `venv/` і
+> запустіть `./setup.sh python`.
 
 Видалення: видаліть теку `~/osc-translator-vrc-linux` і кеші моделей
 (`~/.cache/huggingface/hub/models--Systran--faster-whisper-*`,
-`~/.cache/moonshine_voice`). Якщо ставили osc-chatbox пакетом Arch:
-`sudo pacman -R osc-chatbox`.
+`~/.cache/moonshine_voice`).
 
 ## Якщо щось не так
 
@@ -444,12 +408,10 @@ cd VRC-Translator && ./setup.sh
 | У грі нічого не з'являється | чи ввімкнено OSC в Action Menu? Чи не запущено перекладач двічі (у терміналі й в osc-chatbox одночасно)? |
 | Розпізнаний текст є, а перекладу немає | googletrans це неофіційний клієнт Google Translate, він може тимчасово блокуватися. Подивіться помилки в терміналі |
 | Moonshine недоступний | перевірте, що `moonshine-voice` встановився: `venv/bin/pip show moonshine-voice`. Модель качається при першому запуску в `~/.cache/moonshine_voice` |
-| osc-chatbox не показує музику | поставте `playerctl` |
 
 ## Ліцензія
 
-Код поширюється під ліцензією [MIT](LICENSE). osc-chatbox є форком
-[lemonxah/osc-chatbox](https://github.com/lemonxah/osc-chatbox) (MIT).
+Код поширюється під ліцензією [MIT](LICENSE).
 
 Моделі й бібліотеки мають власні ліцензії, див.
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Головне: Parakeet поширюється

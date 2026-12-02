@@ -6,8 +6,9 @@ import wave
 import numpy as np
 import requests
 
-HOME = os.path.expanduser("~")
-WHISPER_CPP_DIR = os.path.join(HOME, "VRC-Translator", "whisper-cpp")
+# Корінь проєкту = тека цього скрипта, а не жорстко ~/VRC-Translator.
+PROJECT_DIR = os.path.dirname(os.path.abspath(__file__))
+WHISPER_CPP_DIR = os.path.join(PROJECT_DIR, "whisper-cpp")
 WHISPER_SERVER_BIN = os.path.join(WHISPER_CPP_DIR, "whisper-server")
 MODEL_FILE = os.path.join(WHISPER_CPP_DIR, "ggml-medium.bin")
 WHISPER_URL = "http://127.0.0.1:8081"
@@ -64,7 +65,7 @@ def transcribe_whisper(audio_f32, session):
 from moonshine_voice import Transcriber as MoonshineTranscriber, ModelArch, get_model_for_language
 
 # ── Parakeet ──────────────────────────────────────────────────────
-PARAKEET_DIR = os.path.join(HOME, "VRC-Translator", "whisper-cpp-src")
+PARAKEET_DIR = os.path.join(PROJECT_DIR, "whisper-cpp-src")
 PARAKEET_CLI = os.path.join(PARAKEET_DIR, "build", "bin", "parakeet-cli")
 PARAKEET_MODEL = os.path.join(PARAKEET_DIR, "models", "ggml-parakeet-tdt-0.6b-v3-q8_0.bin")
 
