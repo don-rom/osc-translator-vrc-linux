@@ -75,7 +75,7 @@ setup_native() {
         -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF \
         -DGGML_VULKAN="$GGML_VULKAN" -DWHISPER_SDL2=OFF
     cmake --build whisper-cpp-src/build -j"$JOBS" \
-        --target whisper-cli whisper-server parakeet-serve
+        --target whisper-cli whisper-server parakeet-cli parakeet-serve
 
     # Бот шукає whisper-cli / whisper-server у whisper-cpp/ (там же лежать
     # моделі whisper), а parakeet-serve — у whisper-cpp-src/build/bin/.

@@ -40,6 +40,28 @@ if PIPE_MODE:
         kwargs.setdefault("file", sys.stderr)
         _stderr_print(*args, **kwargs)
 
+def emit(payload):
+    """Один JSON-рядок у stdout. Пишемо і флашимо одразу — читач блокується."""
+    try:
+        sys.stdout.write(json.dumps(payload, ensure_ascii=False) + "\n")
+        sys.stdout.flush()
+    except Exception:
+        pass
+
+def status(state, text=""):
+    """Повідомити батьківський процес про стан (готовий / помилка / мікрофон)."""
+    if PIPE_MODE:
+        emit({"t": "status", "state": state, "text": text})
+
+_exit_code = 0
+
+def fail(text):
+    """Зупинити бота з будь-якого потоку, пояснивши причину батьківському процесу."""
+    global _exit_code
+    _exit_code = 1
+    status("error", text)
+    os.kill(os.getpid(), signal.SIGTERM)
+
 # ── Кольори ──────────────────────────────────────────────────────────────────
 RESET  = "\033[0m"
 GREEN  = "\033[0;32m"
@@ -68,7 +90,6 @@ MIC_TARGET        = os.environ.get("VRC_MIC_TARGET", "easyeffects_source")
 # ── Адаптивна швидкість виводу ────────────────────────────────────────────────
 MIN_CHUNK_DELAY  = 0.45
 MAX_CHUNK_DELAY  = 1.60
-MIN_FINAL_DELAY  = 0.80
 MAX_FINAL_DELAY  = 2.50
 BACKLOG_DECAY    = 0.75
 
@@ -273,9 +294,28 @@ def load_moonshine_model(language):
     )
     return MoonshineTranscriber(model_path=model_path, model_arch=model_arch)
 
+def _revive(name, alive, start):
+    """Підняти бекенд, якщо його процес помер. Не вийшло — зупинити бота.
+
+    Без цього бот лишався «живим, але глухим»: кожна фраза давала Broken pipe
+    і порожній текст, а osc-chatbox показував, що все гаразд.
+    """
+    if alive():
+        return True
+    print(f"{RED}[{name}]{RESET} Процес розпізнавання завершився — перезапускаю...")
+    if start():
+        print(f"{GREEN}[{name}]{RESET} Знову працює.")
+        return True
+    print(f"{RED}[{name}]{RESET} Не вдалося перезапустити — зупиняюсь.")
+    fail(f"{name}: розпізнавання не запускається")
+    return False
+
 def transcribe_gpu(audio_f32, language):
     """whisper-server через HTTP — модель лишається в VRAM, без перезавантаження."""
     with _gpu_lock:
+        if not _revive("GPU", lambda: _whisper_server_proc and _whisper_server_proc.poll() is None,
+                       start_whisper_server):
+            return ""
         try:
             wav = wav_bytes(audio_f32)
             files = {"file": ("audio.wav", wav, "audio/wav")}
@@ -298,36 +338,52 @@ def transcribe_parakeet(audio_f32, language):
     у VRAM між викликами, без перезавантаження на кожен шматок аудіо."""
     with _parakeet_lock:
         try:
-            tid  = threading.get_ident()
-            path = f"/tmp/vrc_parakeet_{tid}.wav"
-            wav = wav_bytes(audio_f32)
+            path = f"/tmp/vrc_parakeet_{os.getpid()}.wav"
             with open(path, "wb") as f:
-                f.write(wav.read())
+                f.write(wav_bytes(audio_f32).read())
 
-            _parakeet_proc.stdin.write(path + "\n")
-            _parakeet_proc.stdin.flush()
-
-            lines = []
-            while True:
-                out_line = _parakeet_proc.stdout.readline()
-                if not out_line:
-                    break  # процес помер
-                out_line = out_line.rstrip("\n")
-                if out_line == "###END###":
+            # Друга спроба — якщо процес помер саме на цій фразі.
+            for _ in range(2):
+                text = None
+                if not _revive("Parakeet",
+                               lambda: _parakeet_proc and _parakeet_proc.poll() is None,
+                               lambda: start_parakeet_serve(MODEL_SIZE)):
                     break
-                if out_line:
-                    lines.append(out_line)
+                text = _ask_parakeet(path)
+                if text is not None:
+                    break
 
             # Останню фразу лишаємо на диску — для діагностики «нічого не
             # розпізнає»: її можна прослухати або прогнати через parakeet вручну.
             try:
                 os.replace(path, "/tmp/vrc_parakeet_last.wav")
-            except Exception:
+            except OSError:
                 pass
-            return " ".join(lines).strip()
+            return text or ""
         except Exception as e:
             print(f"{RED}[Parakeet]{RESET} {e}")
             return ""
+
+def _ask_parakeet(path):
+    """Розпізнаний текст або None, якщо процес помер, не відповівши."""
+    proc = _parakeet_proc
+    try:
+        proc.stdin.write(path + "\n")
+        proc.stdin.flush()
+    except OSError:
+        proc.wait()
+        return None
+    lines = []
+    while True:
+        line = proc.stdout.readline()
+        if not line:
+            proc.wait()
+            return None
+        line = line.rstrip("\n")
+        if line == "###END###":
+            return " ".join(lines).strip()
+        if line:
+            lines.append(line)
 
 def transcribe_moonshine_fn(audio_f32, language):
     try:
@@ -511,6 +567,7 @@ if not USE_GPU_BACKEND and not USE_MOONSHINE_BACKEND and not USE_PARAKEET_BACKEN
               f"{YELLOW}CPU (faster-whisper){RESET}\n")
     except Exception as e:
         print(f"{RED}[Помилка]{RESET} {e}")
+        status("error", f"не вдалося завантажити модель '{MODEL_SIZE}'")
         sys.exit(1)
 
 # ── VRChat ────────────────────────────────────────────────────────────────────
@@ -528,14 +585,6 @@ shown_words      = []  # слова поточної фрази, які вже �
 # один процес — інакше два джерела перебивають одне одного. Тому в цьому режимі
 # ми не чіпаємо OSC взагалі, а віддаємо структуровані рядки в stdout; хто їх
 # читає — той і вирішує, як показувати.
-def emit(payload):
-    """Один JSON-рядок у stdout. Пишемо і флашимо одразу — читач блокується."""
-    try:
-        sys.stdout.write(json.dumps(payload, ensure_ascii=False) + "\n")
-        sys.stdout.flush()
-    except Exception:
-        pass
-
 def send_to_vrc(text):
     if PIPE_MODE:
         # Порожній рядок — команда прибрати чатбокс.
@@ -546,12 +595,19 @@ def send_to_vrc(text):
     except Exception:
         pass
 
-def status(state, text=""):
-    """Повідомити батьківський процес про стан (готовий / помилка / мікрофон)."""
-    if PIPE_MODE:
-        emit({"t": "status", "state": state, "text": text})
-
 _translate_down = False   # чи впав останній переклад
+
+def _join_parts(result):
+    """Текст перекладу з пробілами між реченнями.
+
+    googletrans інколи склеює їх: «Hello!How are you?». Самі речення в
+    result.parts правильні. У японській, китайській і тайській пробілів немає.
+    """
+    parts = [p.text.strip() for p in (getattr(result, "parts", None) or []) if p.text]
+    if len(parts) < 2:
+        return result.text
+    no_spaces = DEST_LANG.lower().split("-")[0] in ("ja", "zh", "th")
+    return ("" if no_spaces else " ").join(parts)
 
 def translate_text(text):
     """Повертає (текст, чи справді перекладено).
@@ -564,7 +620,7 @@ def translate_text(text):
     attempts = 1 if _translate_down else 2
     for attempt in range(attempts):
         try:
-            result = translator.translate(text, src=SRC_LANG, dest=DEST_LANG).text
+            result = _join_parts(translator.translate(text, src=SRC_LANG, dest=DEST_LANG))
         except Exception as e:
             error = e
             translator = Translator()   # старе з'єднання могло «зависнути»
@@ -587,7 +643,10 @@ def format_line(translated, original, ok, counter=""):
         counter += " "
     if not ok:
         return f"{counter}⚠ [{SRC_LANG.upper()}] {original}"
-    return f"{counter}🌐 [{SRC_LANG.upper()}➔{DEST_LANG.upper()}] {translated}\n↳ ({original})"
+    line = f"{counter}🌐 [{SRC_LANG.upper()}➔{DEST_LANG.upper()}] {translated}"
+    with_original = f"{line}\n↳ ({original})"
+    # Не влазить — краще переклад без оригіналу, ніж обрізаний посередині.
+    return with_original if len(with_original) <= CHATBOX_LIMIT else line
 
 def send_segment(translated, original, index=None, total=None, final=False, ok=True):
     """Структурований варіант: адресат сам вирішує, як це відформатувати."""
@@ -604,14 +663,47 @@ def send_segment(translated, original, index=None, total=None, final=False, ok=T
         return False   # текст у чатбокс не пішов — це зробить osc-chatbox
     return True
 
-def split_text_by_words(text, words_per_chunk=6):
-    words  = text.split(" ")
-    chunks = []
-    for i in range(0, len(words), words_per_chunk):
-        chunk = " ".join(words[i:i + words_per_chunk])
-        if chunk.strip():
-            chunks.append(chunk.strip())
-    return chunks
+# ── Поділ на рядки ────────────────────────────────────────────────────────────
+# Кожен рядок перекладається окремо, тож розріз посеред речення псує переклад:
+# «Laka Singh then took over / initiative in singing» замість «…took the lead
+# in singing». Тому ріжемо після розділових знаків, а не рівно по 6 слів.
+CHATBOX_LIMIT   = 144
+LINE_MIN_WORDS  = 4    # для розрізу після коми; після крапки можна й коротше
+LINE_MAX_WORDS  = 10
+LINE_MAX_CHARS  = 64   # щоб разом із перекладом влізло в CHATBOX_LIMIT
+LINE_MIN_TAIL   = 3    # не лишати наприкінці фрази обривок з 1–2 слів
+
+def next_line_length(words, is_final):
+    """Скільки перших слів віддати наступним рядком; 0 — зачекати ще слів."""
+    limit, chars = 0, 0
+    for word in words[:LINE_MAX_WORDS]:
+        chars += len(word) + 1
+        if limit and chars > LINE_MAX_CHARS:
+            break
+        limit += 1
+    if is_final and limit == len(words):
+        return limit
+
+    def allowed(n):
+        return not is_final or len(words) - n >= LINE_MIN_TAIL
+    for marks, shortest in ((".!?…", 2), (",;:—–", LINE_MIN_WORDS)):
+        for n in range(limit, shortest - 1, -1):
+            if words[n - 1].rstrip("\"'»”)")[-1:] in tuple(marks) and allowed(n):
+                return n
+    # Розділових знаків немає: ріжемо, лише коли рядок уже повний.
+    if not is_final and limit == len(words) < LINE_MAX_WORDS:
+        return 0
+    if is_final and not allowed(limit):
+        return max(1, len(words) - LINE_MIN_TAIL)
+    return limit
+
+def split_into_lines(text):
+    words, lines = text.split(), []
+    while words:
+        n = next_line_length(words, is_final=True)
+        lines.append(" ".join(words[:n]))
+        words = words[n:]
+    return lines
 
 def adaptive_delay(base_delay, backlog, min_delay):
     if backlog <= 0:
@@ -624,7 +716,7 @@ def queue_worker_ptt():
     while True:
         try:
             full_user_text = msg_queue.get()
-            uk_chunks    = split_text_by_words(full_user_text, words_per_chunk=6)
+            uk_chunks    = split_into_lines(full_user_text)
             total_chunks = len(uk_chunks)
             for i, uk_text in enumerate(uk_chunks):
                 en_text, ok = translate_text(uk_text)
@@ -666,52 +758,66 @@ def count_shown(shown, words):
     return min(last.b + last.size + rewritten, len(words))
 
 def process_words_dynamic(new_text, is_final=False):
+    """Забрати з транскрипту нові слова і поставити готові рядки в чергу показу."""
     global words_buffer, chunk_counter, shown_words
-    if not new_text.strip():
-        return
-    all_words = [w for w in new_text.strip().split(" ") if w]
-    # Бекенд щоразу повертає транскрипт ВСІЄЇ фрази з початку (не тільки нову
-    # частину), тому беремо в роботу лише слова понад те, що вже показали —
-    # інакше одні й ті самі слова виводяться в чатбокс повторно.
-    #
+    all_words = new_text.split()
     # Останнє слово проміжного проходу навмисно НЕ забираємо: межа вікна
     # (кожні 3 с) майже завжди ріже слово посеред звучання, і модель повертає
     # огризок («скарб» -> «с»). Показане слово вже не відкликається, тож
     # огризок лишався б у чатбоксі назавжди. Притримуємо його до наступного
     # проходу, де воно вже дозвучало; фінальний прохід забирає все.
     usable = all_words if is_final else all_words[:-1]
+    # Бекенд щоразу повертає транскрипт ВСІЄЇ фрази з початку, тому беремо
+    # лише слова понад ті, що вже забрали.
     new_words = usable[count_shown(shown_words, usable):]
-    if not new_words and not is_final:
-        return
-    shown_words = usable
-    words_buffer.extend(new_words)
-    WORDS_PER_BOX = 6
-    while len(words_buffer) >= WORDS_PER_BOX or (is_final and len(words_buffer) > 0):
-        take          = WORDS_PER_BOX if len(words_buffer) >= WORDS_PER_BOX else len(words_buffer)
-        chunk_words   = words_buffer[:take]
-        words_buffer  = words_buffer[take:]
-        uk_segment    = " ".join(chunk_words)
+    if new_words:
+        shown_words = usable
+        words_buffer.extend(new_words)
+    while words_buffer:
+        take = next_line_length(words_buffer, is_final)
+        if not take:
+            break
+        text = " ".join(words_buffer[:take])
+        words_buffer = words_buffer[take:]
         chunk_counter += 1
-        en_segment, ok = translate_text(uk_segment)
-        only_chunk = is_final and not words_buffer and chunk_counter == 1
-        display_text = format_line(en_segment, uk_segment, ok,
-                                   "" if only_chunk else f"[{chunk_counter}]")
-        if send_segment(en_segment, uk_segment, chunk_counter, None,
-                        final=is_final and not words_buffer, ok=ok):
-            print(f"{GREEN}[VRChat Реальний Час]{RESET}\n{display_text}")
-            send_to_vrc(display_text)
-
-        backlog = _transcribe_queue.qsize()
-        delay = adaptive_delay(MAX_CHUNK_DELAY, backlog, MIN_CHUNK_DELAY)
-        time.sleep(delay)
+        last = is_final and not words_buffer
+        _display_queue.put((text, chunk_counter, last))
+    # Скидаємо завжди, навіть якщо фінальний транскрипт порожній: інакше слова
+    # цієї фрази потрапляли в наступну.
     if is_final:
-        backlog = _transcribe_queue.qsize()
-        delay = adaptive_delay(MAX_FINAL_DELAY, backlog, MIN_FINAL_DELAY)
-        time.sleep(delay)
-        send_to_vrc("")
-        chunk_counter    = 0
-        shown_words      = []
-        words_buffer.clear()
+        if chunk_counter:
+            _display_queue.put(None)   # кінець фрази — прибрати чатбокс
+        chunk_counter = 0
+        shown_words   = []
+        words_buffer  = []
+
+# Переклад і паузи між рядками — в окремому потоці. Раніше вони стояли в потоці
+# транскрибації, і поки рядок висів у чатбоксі, нове аудіо не розпізнавалось.
+_display_queue = queue.Queue()
+
+def display_worker():
+    while True:
+        item = _display_queue.get()
+        try:
+            if item is None:
+                # Рядок ще трохи висить, але нова фраза чекати його не мусить.
+                deadline = time.monotonic() + MAX_FINAL_DELAY
+                while _display_queue.empty() and time.monotonic() < deadline:
+                    time.sleep(0.05)
+                if _display_queue.empty():
+                    send_to_vrc("")
+                continue
+            uk_segment, index, last = item
+            en_segment, ok = translate_text(uk_segment)
+            only_chunk = last and index == 1
+            display_text = format_line(en_segment, uk_segment, ok,
+                                       "" if only_chunk else f"[{index}]")
+            if send_segment(en_segment, uk_segment, index, None, final=last, ok=ok):
+                print(f"{GREEN}[VRChat Реальний Час]{RESET}\n{display_text}")
+                send_to_vrc(display_text)
+            time.sleep(adaptive_delay(MAX_CHUNK_DELAY, _display_queue.qsize(), MIN_CHUNK_DELAY))
+        except Exception as e:
+            print(f"Помилка показу: {e}")
 
 # ── Черга транскрибації ────────────────────────────────────────────────────────
 _transcribe_queue = queue.Queue()
@@ -720,6 +826,9 @@ def transcribe_worker():
     while True:
         try:
             audio_bytes, is_final = _transcribe_queue.get()
+            # У черзі вже є новіший запис цієї ж фрази, і він містить цей.
+            if not is_final and not _transcribe_queue.empty():
+                continue
             arr  = np.frombuffer(audio_bytes, dtype=np.int16).astype(np.float32) / 32768.0
             _t0 = time.time()
             text = transcribe(arr, SRC_LANG)
@@ -742,7 +851,6 @@ def transcribe_worker():
                 if is_final and len(text) > 1:
                     print(f"{CYAN}[Почуто рацією]{RESET} {text}")
                     msg_queue.put(text)
-            _transcribe_queue.task_done()
         except Exception as e:
             print(f"Помилка транскрибації: {e}")
             time.sleep(0.1)
@@ -815,10 +923,8 @@ class MicRecorder:
 
 # ── Основний цикл ─────────────────────────────────────────────────────────────
 def voice_recognition_loop():
-    global is_vrc_muted
-
-    t_worker = threading.Thread(target=transcribe_worker, daemon=True)
-    t_worker.start()
+    threading.Thread(target=transcribe_worker, daemon=True).start()
+    threading.Thread(target=display_worker, daemon=True).start()
 
     recorder = MicRecorder()
 
@@ -843,6 +949,13 @@ def voice_recognition_loop():
     # шматку окремо, і на короткому/нечіткому фрагменті іноді "вгадує"
     # не ту мову (звідси випадкові англійські фрази при розмові українською).
     MIN_SPEECH_BYTES = int(16000 * 2 * 1.0)  # 1.0 секунда
+
+    # Фраза без паузи (музика, шум вентилятора, довга розповідь) росла б без
+    # межі, а кожні 3 с наново розпізнається вся. Після LONG вистачає короткої
+    # паузи між словами, на MAX закінчуємо фразу в будь-якому разі.
+    LONG_SPEECH_BYTES  = int(16000 * 2 * 15.0)
+    MAX_SPEECH_BYTES   = int(16000 * 2 * 25.0)
+    SHORT_PAUSE_BYTES  = int(16000 * 2 * 0.15)
 
     if USE_PARAKEET_BACKEND:
         backend_label = f"{GREEN}Parakeet TDT 0.6B v3 (GPU/Vulkan){RESET}"
@@ -873,39 +986,36 @@ def voice_recognition_loop():
                 continue
 
             audio_chunk = np.frombuffer(data, dtype=np.int16, count=len(data)//2)
-            max_volume = np.abs(audio_chunk).max() if audio_chunk.size else 0
+            max_volume = np.abs(audio_chunk.astype(np.int32)).max() if audio_chunk.size else 0
 
-            if max_volume > SILENCE_THRESHOLD and not is_vrc_muted:
-                if not is_speaking:
-                    print(f"{YELLOW}[Голос]{RESET} Запис фрази...")
-                    is_speaking = True
-                speech_buffer.extend(data)
-                silence_counter = 0
+            loud = max_volume > SILENCE_THRESHOLD and not is_vrc_muted
+            if not loud and not is_speaking:
+                continue
+            if not is_speaking:
+                print(f"{YELLOW}[Голос]{RESET} Запис фрази...")
+                is_speaking = True
+            speech_buffer.extend(data)
+            silence_counter = 0 if loud else silence_counter + len(data)
 
-                if BOT_MODE == "realtime":
-                    if len(speech_buffer) - last_stream_size >= STREAM_TRIGGER_BYTES:
-                        if _transcribe_queue.qsize() < 2:
-                            last_stream_size = len(speech_buffer)
-                            _transcribe_queue.put((bytes(speech_buffer), False))
-                        else:
-                            last_stream_size = len(speech_buffer)
-            else:
-                if is_speaking:
-                    speech_buffer.extend(data)
-                    silence_counter += len(data)
-
-                    if silence_counter >= MAX_SILENCE_BYTES or is_vrc_muted:
-                        raw_bytes        = bytes(speech_buffer)
-                        speech_buffer.clear()
-                        is_speaking      = False
-                        silence_counter  = 0
-                        last_stream_size = 0
-                        if len(raw_bytes) < MIN_SPEECH_BYTES:
-                            print(f"{YELLOW}[Голос]{RESET} Фраза занадто коротка "
-                                  f"({len(raw_bytes)/(16000*2):.2f}с) — ігноруємо (шум/писк).")
-                        else:
-                            print(f"{YELLOW}[Голос]{RESET} Фраза записана, відправляємо на обробку...")
-                            _transcribe_queue.put((raw_bytes, True))
+            pause = (SHORT_PAUSE_BYTES if len(speech_buffer) >= LONG_SPEECH_BYTES
+                     else MAX_SILENCE_BYTES)
+            if (silence_counter >= pause or is_vrc_muted
+                    or len(speech_buffer) >= MAX_SPEECH_BYTES):
+                raw_bytes        = bytes(speech_buffer)
+                speech_buffer.clear()
+                is_speaking      = False
+                silence_counter  = 0
+                last_stream_size = 0
+                if len(raw_bytes) < MIN_SPEECH_BYTES:
+                    print(f"{YELLOW}[Голос]{RESET} Фраза занадто коротка "
+                          f"({len(raw_bytes)/(16000*2):.2f}с) — ігноруємо (шум/писк).")
+                else:
+                    print(f"{YELLOW}[Голос]{RESET} Фраза записана, відправляємо на обробку...")
+                    _transcribe_queue.put((raw_bytes, True))
+            elif (loud and BOT_MODE == "realtime"
+                    and len(speech_buffer) - last_stream_size >= STREAM_TRIGGER_BYTES):
+                last_stream_size = len(speech_buffer)
+                _transcribe_queue.put((bytes(speech_buffer), False))
 
         except KeyboardInterrupt:
             print(f"\n{YELLOW}[Система]{RESET} Зупинка.")
@@ -976,7 +1086,7 @@ def start_osc_server():
     print(f"{RED}[OSC]{RESET} Без цього порту стан мікрофона з VRChat не приходить "
           f"і бот нічого не розпізнає — зупиняюсь.")
     print(f"{RED}=========================================================================={RESET}\n")
-    os.kill(os.getpid(), signal.SIGTERM)
+    fail(f"порти {LISTEN_PORT} і {LISTEN_PORT_FALLBACK} зайняті іншими програмами")
 
 def warn_if_no_osc():
     """VRChat міг не надіслати MuteSelf — напр. OSC вимкнено в самій грі.
@@ -997,7 +1107,7 @@ def warn_if_no_osc():
 # ── Коректне завершення ───────────────────────────────────────────────────────
 def _shutdown(signum, frame):
     print(f"\n{YELLOW}[Система]{RESET} Сигнал {signum} — зупиняємось.")
-    sys.exit(0)  # піднімає SystemExit -> відпрацьовують atexit-хендлери
+    sys.exit(_exit_code)  # піднімає SystemExit -> відпрацьовують atexit-хендлери
 
 # ── Точка входу ───────────────────────────────────────────────────────────────
 if __name__ == "__main__":
