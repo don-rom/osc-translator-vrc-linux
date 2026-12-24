@@ -10,6 +10,7 @@ import wave
 import io
 import atexit
 import ctypes
+import difflib
 import signal
 import socket
 import tempfile
@@ -520,7 +521,7 @@ _osc_seen        = False   # чи прийшло хоч одне повідом�
 msg_queue        = queue.Queue()
 words_buffer     = []
 chunk_counter    = 0
-shown_word_count = 0   # скільки слів поточної фрази вже показано в чатбоксі
+shown_words      = []  # слова поточної фрази, які вже забрано на показ
 
 # ── Режим «канал» (для osc-chatbox) ──────────────────────────────────────────
 # Коли бот запущений як дочірній процес osc-chatbox, у чатбокс має писати рівно
@@ -644,8 +645,28 @@ def queue_worker_ptt():
             time.sleep(1)
 
 # ── Реальний час ──────────────────────────────────────────────────────────────
+def count_shown(shown, words):
+    """Скільки перших слів нового транскрипту вже показано.
+
+    Просто len(shown) не годиться: модель переписує фразу з початку, і зайве
+    слово спереду («Поки на день…» замість «на день…») зсуває все, тож останнє
+    показане слово виходило в чатбокс удруге. Тому шукаємо, де в новому тексті
+    закінчується вже показане.
+    """
+    def key(word):
+        return re.sub(r"[^\w]", "", word).lower() or word
+    blocks = difflib.SequenceMatcher(
+        None, [key(w) for w in shown], [key(w) for w in words], autojunk=False
+    ).get_matching_blocks()[:-1]   # останній блок — завжди порожній
+    if not blocks:
+        return min(len(shown), len(words))
+    last = blocks[-1]
+    # Показані слова після останнього збігу модель переписала — рахуємо їх штуками.
+    rewritten = len(shown) - (last.a + last.size)
+    return min(last.b + last.size + rewritten, len(words))
+
 def process_words_dynamic(new_text, is_final=False):
-    global words_buffer, chunk_counter, shown_word_count
+    global words_buffer, chunk_counter, shown_words
     if not new_text.strip():
         return
     all_words = [w for w in new_text.strip().split(" ") if w]
@@ -659,10 +680,10 @@ def process_words_dynamic(new_text, is_final=False):
     # огризок лишався б у чатбоксі назавжди. Притримуємо його до наступного
     # проходу, де воно вже дозвучало; фінальний прохід забирає все.
     usable = all_words if is_final else all_words[:-1]
-    new_words = usable[shown_word_count:]
+    new_words = usable[count_shown(shown_words, usable):]
     if not new_words and not is_final:
         return
-    shown_word_count = len(usable)
+    shown_words = usable
     words_buffer.extend(new_words)
     WORDS_PER_BOX = 6
     while len(words_buffer) >= WORDS_PER_BOX or (is_final and len(words_buffer) > 0):
@@ -689,7 +710,7 @@ def process_words_dynamic(new_text, is_final=False):
         time.sleep(delay)
         send_to_vrc("")
         chunk_counter    = 0
-        shown_word_count = 0
+        shown_words      = []
         words_buffer.clear()
 
 # ── Черга транскрибації ────────────────────────────────────────────────────────
