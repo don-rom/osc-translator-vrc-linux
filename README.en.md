@@ -74,7 +74,7 @@ sends it to the chatbox. While you are muted in game, it does not translate.
 | Python | **3.12** | the translator (other versions untested) |
 | Build | `git`, `cmake`, `make`, a C++ compiler (gcc or clang) | building whisper.cpp and `parakeet-serve` |
 | GPU (recommended) | a **Vulkan** driver, Vulkan headers, `glslc` | fast recognition on the GPU |
-| Tools | `wget`, `pkill` (procps), `ss` (iproute2) | model downloads, process control, port diagnostics |
+| Tools | `wget`, `ss` (iproute2) | model downloads, port diagnostics |
 | Network | internet access | translation (Google Translate) and first model download |
 | Disk | ~1.2 GB venv, ~0.5 GB build, model 0.4–3 GB | |
 | VRAM | ~1 GB for Parakeet q8_0, up to ~4 GB for Whisper large-v3 | |
@@ -222,7 +222,8 @@ normalisation noticeably reduces false triggers on noise and breathing.
 > **PipeWire 1.6.11 and newer:** `pw-record … -` no longer writes raw PCM to
 > stdout. It writes an AU file (24-byte header and big-endian samples). Without
 > `--raw` the bot reads noise instead of your voice and "recognises" gibberish.
-> This repository already passes `--raw`; add it to your own scripts too if you
+> The bot passes `--raw` whenever your `pw-record` supports it (older versions,
+> such as 1.0.5 in Ubuntu 24.04, write raw PCM without it); add it to your own scripts too if you
 > pipe `pw-record` into something.
 
 ## Step 6. First run

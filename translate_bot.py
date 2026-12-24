@@ -12,6 +12,7 @@ import atexit
 import ctypes
 import signal
 import socket
+import tempfile
 import numpy as np
 from pythonosc import udp_client, dispatcher, osc_server
 from googletrans import Translator
@@ -346,39 +347,55 @@ def transcribe(audio_f32, language):
     return transcribe_cpu(audio_f32, language)
 
 # ── Прибирання «хвостів» від попереднього запуску ─────────────────────────────
+def _running_commands():
+    """(PID, аргументи) усіх процесів, крім нашого."""
+    me = os.getpid()
+    for entry in os.listdir("/proc"):
+        if not entry.isdigit() or int(entry) == me:
+            continue
+        try:
+            with open(f"/proc/{entry}/cmdline", "rb") as fh:
+                args = fh.read().decode(errors="replace").split("\0")[:-1]
+        except OSError:
+            continue  # процес уже завершився
+        if args:
+            yield int(entry), args
+
+def _is_bot_command(args):
+    """Чи це `python [опції] …/translate_bot.py …`, а не будь-що з цією назвою
+    в аргументах (редактор, less, grep, timeout, термінал)."""
+    if not os.path.basename(args[0]).startswith("python"):
+        return False
+    script = next((a for a in args[1:] if not a.startswith("-")), "")
+    return os.path.basename(script) == os.path.basename(__file__)
+
 def kill_stale_processes():
     """Знімає процеси, що лишились від попереднього запуску.
 
-    Викликати ОБОВ'ЯЗКОВО до старту власних бекендів: раніше цей pkill стояв
-    у блоці __main__, тобто виконувався вже ПІСЛЯ ініціалізації, і бот убивав
-    свій же щойно запущений whisper-server — GPU-режим рапортував «готовий»
-    (перевірка порту встигала пройти), а далі кожен запит падав з ConnectionError.
-    Патерни навмисне прив'язані до шляхів цього проєкту, щоб не зачепити чужі
-    процеси з тими самими назвами.
-    """
-    # Саме subprocess.run, а не os.system: libc-шний system() на час виклику
-    # переводить SIGINT і SIGQUIT у стан «ігнорувати» і не завжди їх повертає —
-    # через це бот переставав реагувати на Ctrl+C і його доводилось убивати.
-    for pattern in (WHISPER_SERVER_BIN, PARAKEET_SERVE_BIN, "pw-record"):
-        subprocess.run(["pkill", "-f", pattern],
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    Викликати ОБОВ'ЯЗКОВО до старту власних бекендів: раніше це прибирання
+    стояло в блоці __main__, тобто виконувалось вже ПІСЛЯ ініціалізації, і бот
+    убивав свій же щойно запущений whisper-server — GPU-режим рапортував
+    «готовий» (перевірка порту встигала пройти), а далі кожен запит падав з
+    ConnectionError.
 
-    # Окремо — попередня копія САМОГО бота. Вона тримає OSC-порт 9001, і новий
-    # запуск через це лишається без зв'язку з VRChat: стан мікрофона ніколи не
-    # приходить, is_vrc_muted назавжди True, і бот мовчки викидає все аудіо.
-    me = os.getpid()
-    found = subprocess.run(["pgrep", "-f", os.path.basename(__file__)],
-                           capture_output=True, text=True)
+    Порівнюємо саму програму, а не шукаємо підрядок у командному рядку, як
+    pkill -f / pgrep -f: ті закривали й чужі процеси — редактор з відкритим
+    translate_bot.py або чужий запис через pw-record.
+    """
+    # Попередня копія САМОГО бота тримає OSC-порт 9001, і новий запуск через це
+    # лишається без зв'язку з VRChat: стан мікрофона ніколи не приходить,
+    # is_vrc_muted назавжди True, і бот мовчки викидає все аудіо.
     killed_copy = False
-    for line in found.stdout.split():
-        pid = int(line)
-        if pid == me:
+    for pid, args in list(_running_commands()):
+        is_copy = _is_bot_command(args)
+        if not is_copy and args[0] not in (WHISPER_SERVER_BIN, PARAKEET_SERVE_BIN):
             continue
-        print(f"{YELLOW}[Система]{RESET} Знімаю попередню копію бота (PID {pid}) — "
-              f"вона тримає порт {LISTEN_PORT}.")
+        if is_copy:
+            print(f"{YELLOW}[Система]{RESET} Знімаю попередню копію бота (PID {pid}) — "
+                  f"вона тримає порт {LISTEN_PORT}.")
         try:
             os.kill(pid, signal.SIGTERM)
-            killed_copy = True
+            killed_copy = killed_copy or is_copy
         except OSError:
             pass
 
@@ -533,7 +550,45 @@ def status(state, text=""):
     if PIPE_MODE:
         emit({"t": "status", "state": state, "text": text})
 
-def send_segment(translated, original, index=None, total=None, final=False):
+_translate_down = False   # чи впав останній переклад
+
+def translate_text(text):
+    """Повертає (текст, чи справді перекладено).
+
+    Якщо Google недоступний, віддаємо оригінал, але кажемо про це: раніше він
+    мовчки йшов у чатбокс під міткою перекладу.
+    """
+    global translator, _translate_down
+    # Поки зв'язку немає, другої спроби не робимо, щоб не подвоювати затримку.
+    attempts = 1 if _translate_down else 2
+    for attempt in range(attempts):
+        try:
+            result = translator.translate(text, src=SRC_LANG, dest=DEST_LANG).text
+        except Exception as e:
+            error = e
+            translator = Translator()   # старе з'єднання могло «зависнути»
+            continue
+        if _translate_down:
+            _translate_down = False
+            print(f"{GREEN}[Переклад]{RESET} Google Translate знову доступний.")
+            status("translate", "ok")
+        return result, True
+    if not _translate_down:
+        _translate_down = True
+        print(f"{RED}[Переклад]{RESET} Google Translate недоступний: {error}")
+        print(f"{YELLOW}[Переклад]{RESET} Показую оригінал без перекладу. Перевір інтернет.")
+        status("translate", "down")
+    return text, False
+
+def format_line(translated, original, ok, counter=""):
+    """Рядок для чатбоксу; без перекладу — оригінал з ⚠ замість мітки мов."""
+    if counter:
+        counter += " "
+    if not ok:
+        return f"{counter}⚠ [{SRC_LANG.upper()}] {original}"
+    return f"{counter}🌐 [{SRC_LANG.upper()}➔{DEST_LANG.upper()}] {translated}\n↳ ({original})"
+
+def send_segment(translated, original, index=None, total=None, final=False, ok=True):
     """Структурований варіант: адресат сам вирішує, як це відформатувати."""
     if PIPE_MODE:
         emit({
@@ -543,6 +598,7 @@ def send_segment(translated, original, index=None, total=None, final=False):
             "i": index,
             "n": total,
             "final": final,
+            "ok": ok,       # False — переклад не вдався, "tr" дорівнює "src"
         })
         return False   # текст у чатбокс не пішов — це зробить osc-chatbox
     return True
@@ -569,17 +625,11 @@ def queue_worker_ptt():
             full_user_text = msg_queue.get()
             uk_chunks    = split_text_by_words(full_user_text, words_per_chunk=6)
             total_chunks = len(uk_chunks)
-            prefix = f"🌐 [{SRC_LANG.upper()}➔{DEST_LANG.upper()}]"
             for i, uk_text in enumerate(uk_chunks):
-                try:
-                    en_text = translator.translate(uk_text, src=SRC_LANG, dest=DEST_LANG).text
-                except Exception:
-                    en_text = uk_text
-                if total_chunks > 1:
-                    display_text = f"[{i+1}/{total_chunks}] {prefix} {en_text}\n↳ ({uk_text})"
-                else:
-                    display_text = f"{prefix} {en_text}\n↳ ({uk_text})"
-                if send_segment(en_text, uk_text, i + 1, total_chunks, final=True):
+                en_text, ok = translate_text(uk_text)
+                counter = f"[{i+1}/{total_chunks}]" if total_chunks > 1 else ""
+                display_text = format_line(en_text, uk_text, ok, counter)
+                if send_segment(en_text, uk_text, i + 1, total_chunks, final=True, ok=ok):
                     print(f"{GREEN}[VRChat Рація] ➔{RESET}\n{display_text}")
                     send_to_vrc(display_text)
 
@@ -614,7 +664,6 @@ def process_words_dynamic(new_text, is_final=False):
         return
     shown_word_count = len(usable)
     words_buffer.extend(new_words)
-    prefix        = f"🌐 [{SRC_LANG.upper()}➔{DEST_LANG.upper()}]"
     WORDS_PER_BOX = 6
     while len(words_buffer) >= WORDS_PER_BOX or (is_final and len(words_buffer) > 0):
         take          = WORDS_PER_BOX if len(words_buffer) >= WORDS_PER_BOX else len(words_buffer)
@@ -622,16 +671,12 @@ def process_words_dynamic(new_text, is_final=False):
         words_buffer  = words_buffer[take:]
         uk_segment    = " ".join(chunk_words)
         chunk_counter += 1
-        try:
-            en_segment = translator.translate(uk_segment, src=SRC_LANG, dest=DEST_LANG).text
-        except Exception:
-            en_segment = uk_segment
-        if is_final and len(words_buffer) == 0 and chunk_counter == 1:
-            display_text = f"{prefix} {en_segment}\n↳ ({uk_segment})"
-        else:
-            display_text = f"[{chunk_counter}] {prefix} {en_segment}\n↳ ({uk_segment})"
+        en_segment, ok = translate_text(uk_segment)
+        only_chunk = is_final and not words_buffer and chunk_counter == 1
+        display_text = format_line(en_segment, uk_segment, ok,
+                                   "" if only_chunk else f"[{chunk_counter}]")
         if send_segment(en_segment, uk_segment, chunk_counter, None,
-                        final=is_final and not words_buffer):
+                        final=is_final and not words_buffer, ok=ok):
             print(f"{GREEN}[VRChat Реальний Час]{RESET}\n{display_text}")
             send_to_vrc(display_text)
 
@@ -681,6 +726,72 @@ def transcribe_worker():
             print(f"Помилка транскрибації: {e}")
             time.sleep(0.1)
 
+# ── Запис звуку ───────────────────────────────────────────────────────────────
+def _pw_record_command():
+    # З PipeWire 1.6.11 pw-record у stdout пише не сирий PCM, а AU-файл (.snd):
+    # 24 байти заголовка і BIG-endian семпли, тож там потрібен --raw, інакше в
+    # модель іде шум. Старіші версії (напр. 1.0.5 в Ubuntu 24.04) пишуть сирий
+    # PCM самі, а на незнайомий --raw одразу завершуються.
+    help_text = subprocess.run(["pw-record", "--help"], capture_output=True,
+                               text=True, errors="replace")
+    raw = ["--raw"] if "--raw" in help_text.stdout + help_text.stderr else []
+    return [
+        "pw-record", *raw,
+        "--format=s16", "--rate=16000", "--channels=1",
+        # Звідки брати звук. За замовчуванням — вихід EasyEffects (там шумодав
+        # і нормалізація); якщо такого вузла немає, PipeWire сам падає на
+        # мікрофон за замовчуванням. Інше джерело — через VRC_MIC_TARGET
+        # (назва вузла з `pw-cli ls Node`), порожнє значення = мікрофон системи.
+        *(["--target", MIC_TARGET] if MIC_TARGET else []),
+        "-",
+    ]
+
+class MicRecorder:
+    """pw-record, який перезапускається після збою, а якщо не може — каже про це.
+
+    Раніше бот не помічав смерті pw-record: писав «готовий» і назавжди глух.
+    """
+    MAX_FAILURES = 3      # поспіль, перш ніж здатися
+    HEALTHY_AFTER = 5.0   # с роботи, після яких лічильник збоїв скидається
+
+    def __init__(self):
+        self._failures = 0
+        self._proc = None
+
+    def _start(self):
+        # stderr — у файл, а не в PIPE: його ніхто не читає під час роботи.
+        self._stderr = tempfile.TemporaryFile()
+        self._started = time.monotonic()
+        self._proc = subprocess.Popen(_pw_record_command(), stdout=subprocess.PIPE,
+                                      stderr=self._stderr, preexec_fn=_die_with_parent)
+
+    def read(self, size):
+        """Наступний шматок PCM; b"", якщо запис перервався і буде перезапущений."""
+        try:
+            if self._proc is None:
+                self._start()
+            data = self._proc.stdout.read(size)
+            if data:
+                return data
+            code = self._proc.wait()
+            self._stderr.seek(0)
+            lines = self._stderr.read().decode(errors="replace").strip().splitlines()
+            reason = lines[0] if lines else f"код {code}"
+            if time.monotonic() - self._started >= self.HEALTHY_AFTER:
+                self._failures = 0
+        except OSError as e:
+            reason = str(e)
+        self._proc = None
+        self._failures += 1
+        print(f"{RED}[Мікрофон]{RESET} pw-record зупинився: {reason}")
+        if self._failures >= self.MAX_FAILURES:
+            print(f"{RED}[Мікрофон]{RESET} Запис звуку не працює — зупиняюсь. "
+                  f"Перевір PipeWire: {CYAN}pw-record --version{RESET}")
+            status("error", f"немає звуку, pw-record: {reason}")
+            sys.exit(1)
+        time.sleep(1)
+        return b""
+
 # ── Основний цикл ─────────────────────────────────────────────────────────────
 def voice_recognition_loop():
     global is_vrc_muted
@@ -688,21 +799,7 @@ def voice_recognition_loop():
     t_worker = threading.Thread(target=transcribe_worker, daemon=True)
     t_worker.start()
 
-    cmd = [
-        "pw-record",
-        # --raw обов'язковий: з PipeWire 1.6.11 pw-record у stdout пише не
-        # сирий PCM, а AU-файл (.snd) — 24 байти заголовка і BIG-endian семпли.
-        # Без цього бот читав байти задом наперед і подавав у модель шум.
-        "--raw",
-        "--format=s16", "--rate=16000", "--channels=1",
-        # Звідки брати звук. За замовчуванням — вихід EasyEffects (там шумодав
-        # і нормалізація); якщо такого вузла немає, PipeWire сам падає на
-        # мікрофон за замовчуванням. Інше джерело — через VRC_MIC_TARGET
-        # (назва вузла з `pw-cli ls Node`), порожнє значення = мікрофон системи.
-        *(["--target", MIC_TARGET] if MIC_TARGET else []),
-        "-"
-    ]
-    process = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    recorder = MicRecorder()
 
     CHUNK_SIZE           = 1024 * 2
     MAX_SILENCE_BYTES    = int(16000 * 2 * 0.5)
@@ -745,9 +842,8 @@ def voice_recognition_loop():
 
     while True:
         try:
-            data = process.stdout.read(CHUNK_SIZE)
+            data = recorder.read(CHUNK_SIZE)
             if not data:
-                time.sleep(0.01)
                 continue
 
             if is_vrc_muted and not is_speaking:
