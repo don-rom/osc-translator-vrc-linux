@@ -1064,6 +1064,9 @@ def voice_recognition_loop():
                 is_speaking = True
                 speech_buffer.extend(pre_roll)
                 pre_roll_used = len(pre_roll)
+                # Запас не рахуємо до 3 с проміжного проходу: інакше вікно
+                # закінчується на 0.25 с раніше, посеред іншого слова.
+                last_stream_size = pre_roll_used
                 pre_roll.clear()
             speech_buffer.extend(data)
             silence_counter = 0 if loud else silence_counter + len(data)
