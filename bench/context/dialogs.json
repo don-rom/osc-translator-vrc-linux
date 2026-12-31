@@ -1,0 +1,626 @@
+[
+ {
+  "topic": "avatar",
+  "said": "Я вчора цілий день робив новий аватар у юніті.",
+  "ref": "I spent all day yesterday making a new avatar in Unity.",
+  "clean": {
+   "heard": "Я вчора цілий день робив новий аватар у Юніті.",
+   "google": "I spent all day yesterday making a new avatar in Unity."
+  },
+  "snr5": {
+   "heard": "Я вчора цілий день робив новий аватар у Юніті.",
+   "google": "I spent all day yesterday making a new avatar in Unity."
+  }
+ },
+ {
+  "topic": "avatar",
+  "said": "Там такий довгий хвіст, і він нормально не двигається.",
+  "ref": "It has such a long tail, and it doesn't move properly.",
+  "clean": {
+   "heard": "Ам такий довгий хвіст, і він нормально не двигається.",
+   "google": "Um, the tail is so long, and it doesn't move normally."
+  },
+  "snr5": {
+   "heard": "Ам такий добрий хвіст, і він нормально не двигається.",
+   "google": "Ah, such a good tail, and it does not move normally."
+  }
+ },
+ {
+  "topic": "avatar",
+  "said": "Короче, фізика на кістках взагалі не работає.",
+  "ref": "Basically, the physics on the bones doesn't work at all.",
+  "clean": {
+   "heard": "Коротше, фізика на кістках в залі не работає.",
+   "google": "In short, bone physics does not work in the hall."
+  },
+  "snr5": {
+   "heard": "Коротше, фізика на кістках взагалі не работає.",
+   "google": "In short, bone physics does not work at all."
+  }
+ },
+ {
+  "topic": "avatar",
+  "said": "Може, ти знаєш, як це починити?",
+  "ref": "Maybe you know how to fix this?",
+  "clean": {
+   "heard": "Отже, ти знаєш, як це починити?",
+   "google": "So, do you know how to fix it?"
+  },
+  "snr5": {
+   "heard": "Отже, ти знаєш, як це починитись?",
+   "google": "So, do you know how to fix it?"
+  }
+ },
+ {
+  "topic": "avatar",
+  "said": "Ще треба вуха трохи поменьше зробити.",
+  "ref": "I also need to make the ears a bit smaller.",
+  "clean": {
+   "heard": "Ще треба вуха трохи поменше зробити.",
+   "google": "We still need to make the ears a little smaller."
+  },
+  "snr5": {
+   "heard": "Ще треба вуха трохи поменше зробити.",
+   "google": "We still need to make the ears a little smaller."
+  }
+ },
+ {
+  "topic": "avatar",
+  "said": "А то вони в стіни залазять, коли я повертаюсь.",
+  "ref": "Otherwise they clip into walls when I turn.",
+  "clean": {
+   "heard": "То вони в стіни заласять, коли я повертаюсь.",
+   "google": "Then they will be in the walls when I return."
+  },
+  "snr5": {
+   "heard": "То вони стіни зналася як і коли я повертаюсь.",
+   "google": "Then they knew how and when I would return."
+  }
+ },
+ {
+  "topic": "headset",
+  "said": "У мене шлем постійно відключається від компа.",
+  "ref": "My headset keeps disconnecting from the PC.",
+  "clean": {
+   "heard": "У мене шлам постійно відключається від компа.",
+   "google": "My slime is constantly disconnected from the computer."
+  },
+  "snr5": {
+   "heard": "У мене ж вам постійно відключається від комба.",
+   "google": "In mine, you are constantly disconnected from the combo."
+  }
+ },
+ {
+  "topic": "headset",
+  "said": "Я вже поміняв кабель, но нічого не помогло.",
+  "ref": "I already changed the cable, but nothing helped.",
+  "clean": {
+   "heard": "Вже поміняв кабель, бо нічого не помогло.",
+   "google": "Already changed the cable, because nothing helped."
+  },
+  "snr5": {
+   "heard": "Вже поміняв хабель, нічого не допомогло.",
+   "google": "Already changed the cable, nothing helped."
+  }
+ },
+ {
+  "topic": "headset",
+  "said": "Батарея сідає буквально за годину.",
+  "ref": "The battery dies in literally an hour.",
+  "clean": {
+   "heard": "Батарея сідає буквально за годину.",
+   "google": "The battery drains literally in an hour."
+  },
+  "snr5": {
+   "heard": "Батарея сідає буквально за годину.",
+   "google": "The battery drains literally in an hour."
+  }
+ },
+ {
+  "topic": "headset",
+  "said": "Прийдеться, наверно, купляти новий.",
+  "ref": "I'll probably have to buy a new one.",
+  "clean": {
+   "heard": "Придеться наверно купляти новий.",
+   "google": "You will probably have to buy a new one."
+  },
+  "snr5": {
+   "heard": "Прийдеться наверно купляти нови.",
+   "google": "You will probably have to buy new ones."
+  }
+ },
+ {
+  "topic": "headset",
+  "said": "Тільки він щас дуже дорогий стоїть.",
+  "ref": "But it's very expensive right now.",
+  "clean": {
+   "heard": "Тільки він ж час дуже дорогий стоїть.",
+   "google": "Only time is very expensive."
+  },
+  "snr5": {
+   "heard": "Тільки він час дуже дорогий стоїть.",
+   "google": "Only that time is very expensive."
+  }
+ },
+ {
+  "topic": "headset",
+  "said": "Ладно, почекаю на скидки.",
+  "ref": "Okay, I'll wait for a sale.",
+  "clean": {
+   "heard": "А ну почекаю на скидки.",
+   "google": "Well, I'll wait for the discounts."
+  },
+  "snr5": {
+   "heard": "А ну почукаю накиди.",
+   "google": "Well, I'll knock on the capes."
+  }
+ },
+ {
+  "topic": "world",
+  "said": "Пішли в другий світ, тут скучно.",
+  "ref": "Let's go to another world, it's boring here.",
+  "clean": {
+   "heard": "Пішли в другий світ? Тут скучно.",
+   "google": "Did you go to another world? It's boring here."
+  },
+  "snr5": {
+   "heard": "Пішли в другий світ. Тут скучно.",
+   "google": "Went to another world. It's boring here."
+  }
+ },
+ {
+  "topic": "world",
+  "said": "Я знаю одну карту, там старий замок на горі.",
+  "ref": "I know a map with an old castle on a mountain.",
+  "clean": {
+   "heard": "Знаю одну карту, там старый замок на горі.",
+   "google": "I know one map, there is an old castle on a mountain."
+  },
+  "snr5": {
+   "heard": "На його одну карту там старый замок на годі.",
+   "google": "On one of his maps there is an old castle for a year."
+  }
+ },
+ {
+  "topic": "world",
+  "said": "В ньому багато секретних кімнат.",
+  "ref": "It has a lot of secret rooms.",
+  "clean": {
+   "heard": "В ньому багато секретних кімнат.",
+   "google": "It has many secret rooms."
+  },
+  "snr5": {
+   "heard": "А в ньому багато секретних кімнат.",
+   "google": "And it has many secret rooms."
+  }
+ },
+ {
+  "topic": "world",
+  "said": "Ключ лежить под ковром біля двері.",
+  "ref": "The key is under the carpet near the door.",
+  "clean": {
+   "heard": "Люч лежить под ковом біля двері.",
+   "google": "The beam lies under the iron by the door."
+  },
+  "snr5": {
+   "heard": "Люд лежить под ковком біля двері.",
+   "google": "A man is lying under a forge near the door."
+  }
+ },
+ {
+  "topic": "world",
+  "said": "Замок открити можна тільки вдвох.",
+  "ref": "The lock can only be opened by two people together.",
+  "clean": {
+   "heard": "Замок открити можна тільки вдвох.",
+   "google": "The castle can only be opened together."
+  },
+  "snr5": {
+   "heard": "Замок открити можна тільки вдвох.",
+   "google": "The castle can only be opened together."
+  }
+ },
+ {
+  "topic": "world",
+  "said": "Ну шо, кидай інвайт, я зараз прийду.",
+  "ref": "Well, send an invite, I'll come now.",
+  "clean": {
+   "heard": "Ушо, кидай інвайт, я зараз прийду.",
+   "google": "Usho, drop the invitation, I'll come now."
+  },
+  "snr5": {
+   "heard": "Ушел кидай інват, я зараз прийду.",
+   "google": "Ushel leave the invat, I will come now."
+  }
+ },
+ {
+  "topic": "meeting",
+  "said": "Привіт, тебе погано чути, зроби мікрофон погромче.",
+  "ref": "Hi, I can't hear you well, turn your microphone up.",
+  "clean": {
+   "heard": "Привіт, тебе погано чути. Зроби мікрофон погромче.",
+   "google": "Hello, you are hard of hearing. Turn up the microphone."
+  },
+  "snr5": {
+   "heard": "Привіт тебе погано чути. Зроби мікрофон погромче.",
+   "google": "Hello, you are hard of hearing. Turn up the microphone."
+  }
+ },
+ {
+  "topic": "meeting",
+  "said": "О, тепер нормально, дякую.",
+  "ref": "Oh, it's fine now, thanks.",
+  "clean": {
+   "heard": "Тепер нормально дякую.",
+   "google": "Now ok thank you."
+  },
+  "snr5": {
+   "heard": "Тепер нормально якому?",
+   "google": "Now normal to which?"
+  }
+ },
+ {
+  "topic": "meeting",
+  "said": "Ти звідки сам? Я з України.",
+  "ref": "Where are you from? I'm from Ukraine.",
+  "clean": {
+   "heard": "Ти звідки сам? Я з України.",
+   "google": "Where are you from? I am from Ukraine."
+  },
+  "snr5": {
+   "heard": "Те звідки сам я з України?",
+   "google": "Where am I from Ukraine?"
+  }
+ },
+ {
+  "topic": "meeting",
+  "said": "Я англійську плохо знаю, тому говорю через перекладач.",
+  "ref": "I don't know English well, so I'm talking through a translator.",
+  "clean": {
+   "heard": "Англійську плохо знаю, тому говорю через перекладач.",
+   "google": "I don't know English well, so I speak through a translator."
+  },
+  "snr5": {
+   "heard": "Англійську плохо знаю, тому готую через перекладач.",
+   "google": "I don't know English well, so I prepare through a translator."
+  }
+ },
+ {
+  "topic": "meeting",
+  "said": "Він іноді помиляється, так що не обіжайся.",
+  "ref": "It sometimes makes mistakes, so don't be offended.",
+  "clean": {
+   "heard": "Він іноді помиляється, так що не обіжайся.",
+   "google": "He makes mistakes sometimes, so don't be offended."
+  },
+  "snr5": {
+   "heard": "Він іноді помиляється, так що не обіжайся.",
+   "google": "He makes mistakes sometimes, so don't be offended."
+  }
+ },
+ {
+  "topic": "meeting",
+  "said": "Якщо шось не понятно, просто перепитай.",
+  "ref": "If something is unclear, just ask again.",
+  "clean": {
+   "heard": "Що щось непонятно, просто перепитай.",
+   "google": "If something is not clear, just ask again."
+  },
+  "snr5": {
+   "heard": "Це жити, понятно, просто перепитав.",
+   "google": "This is to live, of course, I just asked."
+  }
+ },
+ {
+  "topic": "daily",
+  "said": "Сьогодні на роботі був повний дурдом.",
+  "ref": "Work was a total madhouse today.",
+  "clean": {
+   "heard": "Сьогодні на роботі був повний дурдом.",
+   "google": "Today was a complete mess at work."
+  },
+  "snr5": {
+   "heard": "Сьогодні на роботі був повний дурдон.",
+   "google": "Today was a complete mess at work."
+  }
+ },
+ {
+  "topic": "daily",
+  "said": "Начальник заставив нас переробляти всьо заново.",
+  "ref": "The boss made us redo everything from scratch.",
+  "clean": {
+   "heard": "А Чарлі б застав нас переробляти все за ново.",
+   "google": "And Charlie would make us redo everything for a new one."
+  },
+  "snr5": {
+   "heard": "Начальник застав в нас переробляти все заново.",
+   "google": "The boss made us redo everything."
+  }
+ },
+ {
+  "topic": "daily",
+  "said": "Я так устав, шо ледве доїхав додому.",
+  "ref": "I'm so tired I barely made it home.",
+  "clean": {
+   "heard": "Я так устав, що ледве доїхав додому.",
+   "google": "I was so tired that I barely made it home."
+  },
+  "snr5": {
+   "heard": "Я так устав, шо Лепбе доїхав додому.",
+   "google": "I was so tired that Lepbe drove home."
+  }
+ },
+ {
+  "topic": "daily",
+  "said": "Завтра вихідний, буду спати до обіду.",
+  "ref": "Tomorrow is a day off, I'll sleep until noon.",
+  "clean": {
+   "heard": "А втра вихідний, буду спати до обіду.",
+   "google": "And tomorrow is a day off, I will sleep until noon."
+  },
+  "snr5": {
+   "heard": "Астро вихідний, буду схоти до обіду.",
+   "google": "It's a day off, I'll be ready before lunch."
+  }
+ },
+ {
+  "topic": "daily",
+  "said": "А потом поїдемо з друзями на рибалку.",
+  "ref": "And then I'm going fishing with friends.",
+  "clean": {
+   "heard": "А потом поїдемо з друзями на рибалку.",
+   "google": "And then we will go fishing with friends."
+  },
+  "snr5": {
+   "heard": "А потом поїдемо з друзями на рибалку.",
+   "google": "And then we will go fishing with friends."
+  }
+ },
+ {
+  "topic": "daily",
+  "said": "Аби тільки дощу не було.",
+  "ref": "I just hope it doesn't rain.",
+  "clean": {
+   "heard": "Би тільки дочу не було.",
+   "google": "If only there were no daughters."
+  },
+  "snr5": {
+   "heard": "би тільки дочу не було.",
+   "google": "if only there were no daughters."
+  }
+ },
+ {
+  "topic": "game",
+  "said": "Осторожно, ззаду ще двоє бігуть.",
+  "ref": "Careful, two more are running from behind.",
+  "clean": {
+   "heard": "Осторожно, за дуще двоє бігуть.",
+   "google": "Be careful, two people run for breath."
+  },
+  "snr5": {
+   "heard": "Осторожно, задуще двоє бігуть.",
+   "google": "Careful, stranglehold two are running."
+  }
+ },
+ {
+  "topic": "game",
+  "said": "В мене патрони кончились, прикрий мене.",
+  "ref": "I'm out of ammo, cover me.",
+  "clean": {
+   "heard": "Мене патрони кончились, пою крий мене.",
+   "google": "I'm out of ammo, hide me."
+  },
+  "snr5": {
+   "heard": "У мене патрони кончились покривано.",
+   "google": "I ran out of cartridges."
+  }
+ },
+ {
+  "topic": "game",
+  "said": "Сховайся за машиною і не висовуйся.",
+  "ref": "Hide behind the car and don't stick your head out.",
+  "clean": {
+   "heard": "Ховайся за машиною і не висовуйся.",
+   "google": "Hide behind the car and don't come forward."
+  },
+  "snr5": {
+   "heard": "Здавайся за машиною і не висобуйся.",
+   "google": "Give up on the car and don't get out."
+  }
+ },
+ {
+  "topic": "game",
+  "said": "Блін, мене вбили, підніми мене скоріше.",
+  "ref": "Damn, they killed me, revive me quickly.",
+  "clean": {
+   "heard": "Лімт мене вбили, піднімемо мене скоріше.",
+   "google": "Limt killed me, let's raise me soon."
+  },
+  "snr5": {
+   "heard": "Лінк мене ж були, піднімемо мене скоріше.",
+   "google": "The link was mine, let's pick it up as soon as possible."
+  }
+ },
+ {
+  "topic": "game",
+  "said": "Аптечка лежить на другому етажі.",
+  "ref": "The medkit is on the second floor.",
+  "clean": {
+   "heard": "Аптечка лежить на другому етажі.",
+   "google": "The first aid kit is on the second floor."
+  },
+  "snr5": {
+   "heard": "Аптечка лежить на другому етажі.",
+   "google": "The first aid kit is on the second floor."
+  }
+ },
+ {
+  "topic": "game",
+  "said": "Красава, ми виграли цей раунд!",
+  "ref": "Well done, we won this round!",
+  "clean": {
+   "heard": "Росава, ми виграли цей рунд.",
+   "google": "Rosava, we won this round."
+  },
+  "snr5": {
+   "heard": "Росава, ми виграли цей рум.",
+   "google": "Rosava, we won this room."
+  }
+ },
+ {
+  "topic": "cat",
+  "said": "Мій кіт знову скинув кружку зі стола.",
+  "ref": "My cat knocked a mug off the table again.",
+  "clean": {
+   "heard": "Мій кіт знову скинув кружку зі стола.",
+   "google": "My cat knocked the mug off the table again."
+  },
+  "snr5": {
+   "heard": "Мій кіт знову скинув кружку зі стола.",
+   "google": "My cat knocked the mug off the table again."
+  }
+ },
+ {
+  "topic": "cat",
+  "said": "Він такий вредний, постійно лізе на клавіатуру.",
+  "ref": "He's such a pest, he keeps climbing on the keyboard.",
+  "clean": {
+   "heard": "Він такий врядний, постійно лізе на клавіатуру.",
+   "google": "He is so rude, constantly climbs on the keyboard."
+  },
+  "snr5": {
+   "heard": "Він такий врядний, постійно ліде на клавіатуру.",
+   "google": "He is so handsome, he is always on the keyboard."
+  }
+ },
+ {
+  "topic": "cat",
+  "said": "Йому вже п'ять год, а веде себе як котьонок.",
+  "ref": "He's already five years old but acts like a kitten.",
+  "clean": {
+   "heard": "Йому вже п'ять гот, а веде себе як котьонок.",
+   "google": "He is already five years old and behaves like a kitten."
+  },
+  "snr5": {
+   "heard": "Йому вже п'ять год, а веде себе як котьонок.",
+   "google": "He is already five hours old and behaves like a kitten."
+  }
+ },
+ {
+  "topic": "cat",
+  "said": "Я його на вулиці підібрав, коли він був зовсім маленький.",
+  "ref": "I picked him up off the street when he was really little.",
+  "clean": {
+   "heard": "Його на вулиці підібрав, коли він був зовсім маленький.",
+   "google": "He was picked up on the street when he was very small."
+  },
+  "snr5": {
+   "heard": "Його на вулиці підібрав, коли він був зовсім маленький.",
+   "google": "He was picked up on the street when he was very small."
+  }
+ },
+ {
+  "topic": "cat",
+  "said": "Він тоді болів, і ми довго його лічили.",
+  "ref": "He was sick then, and we treated him for a long time.",
+  "clean": {
+   "heard": "Він тоді болів, і ми довго його лічили.",
+   "google": "He was sick then, and we treated him for a long time."
+  },
+  "snr5": {
+   "heard": "Він тоді болів, і ми довго його лічили.",
+   "google": "He was sick then, and we treated him for a long time."
+  }
+ },
+ {
+  "topic": "cat",
+  "said": "А тепер він товстий і наглий.",
+  "ref": "And now he's fat and cheeky.",
+  "clean": {
+   "heard": "Тепер він товстий і наглий.",
+   "google": "Now he is fat and insolent."
+  },
+  "snr5": {
+   "heard": "Тепер він товстий і нагли.",
+   "google": "Now he is fat and impudent."
+  }
+ },
+ {
+  "topic": "computer",
+  "said": "Комп став дуже сильно тормозити після обновлення.",
+  "ref": "My computer started lagging really badly after the update.",
+  "clean": {
+   "heard": "Комп став дуже сильно тормозити пісне обновлення.",
+   "google": "The computer began to slow down the song update very much."
+  },
+  "snr5": {
+   "heard": "Бомб став дуже сильно тормозити після обновлення.",
+   "google": "The bomb became very slow after the update."
+  }
+ },
+ {
+  "topic": "computer",
+  "said": "Кадри падають до двадцяти, грати невозможно.",
+  "ref": "The frames drop to twenty, it's impossible to play.",
+  "clean": {
+   "heard": "Падри падають до двадцяти, грати невозможно.",
+   "google": "Padres down to twenty, no play."
+  },
+  "snr5": {
+   "heard": "Атри падають до 20, втрати невозможна.",
+   "google": "Atras fall to 20, loss is impossible."
+  }
+ },
+ {
+  "topic": "computer",
+  "said": "Я думаю, це через відеокарту, вона гріється.",
+  "ref": "I think it's because of the graphics card, it's overheating.",
+  "clean": {
+   "heard": "Я думаю, це через відеокарту вона гріється.",
+   "google": "I think it heats up because of the video card."
+  },
+  "snr5": {
+   "heard": "Я думаю, це через відеокарту, і вона гріється.",
+   "google": "I think it's because of the video card and it's getting hot."
+  }
+ },
+ {
+  "topic": "computer",
+  "said": "Нада її почистити від пилюки.",
+  "ref": "I need to clean the dust out of it.",
+  "clean": {
+   "heard": "їй почастиві від пилюки.",
+   "google": "she is prone to pollen."
+  },
+  "snr5": {
+   "heard": "Раї почастиві відполюток.",
+   "google": "Paradises are partial vacations."
+  }
+ },
+ {
+  "topic": "computer",
+  "said": "Якщо не поможе, то откачу драйвера.",
+  "ref": "If that doesn't help, I'll roll back the drivers.",
+  "clean": {
+   "heard": "Якщо не поможе, то одкачу драйвера.",
+   "google": "If it doesn't help, I'll download the driver."
+  },
+  "snr5": {
+   "heard": "Якщо не поможе, то одкачу драйвера.",
+   "google": "If it doesn't help, I'll download the driver."
+  }
+ },
+ {
+  "topic": "computer",
+  "said": "Подожди п'ять минут, я перезайду.",
+  "ref": "Wait five minutes, I'll rejoin.",
+  "clean": {
+   "heard": "Одовжди п'ять минут я перезайду.",
+   "google": "I'll be back in five minutes."
+  },
+  "snr5": {
+   "heard": "Подовжди п'ять минут я перезайду.",
+   "google": "Give me five minutes and I'll be back."
+  }
+ }
+]

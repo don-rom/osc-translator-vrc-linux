@@ -1,0 +1,392 @@
+[
+ {
+  "topic": "split",
+  "said": "Учора ми з братом поїхали в магазин,",
+  "ref": "Yesterday my brother and I went to the store,",
+  "clean": {
+   "heard": "Учора ми з братом поїхали в магазин.",
+   "google": "Yesterday, my brother and I went to the store."
+  },
+  "snr5": {
+   "heard": "Учора ми з братом поїхали в магазин.",
+   "google": "Yesterday, my brother and I went to the store."
+  }
+ },
+ {
+  "topic": "split",
+  "said": "бо він хотів купити собі новий монітор,",
+  "ref": "because he wanted to buy himself a new monitor,",
+  "clean": {
+   "heard": "Бо він хотів купити собі новий монітор.",
+   "google": "Because he wanted to buy himself a new monitor."
+  },
+  "snr5": {
+   "heard": "Бо він хотів купити собі новий монітор.",
+   "google": "Because he wanted to buy himself a new monitor."
+  }
+ },
+ {
+  "topic": "split",
+  "said": "а вийшло так, що ми взяли ще й клавіатуру.",
+  "ref": "but it turned out we also got a keyboard.",
+  "clean": {
+   "heard": "А вийшло так, що ми взяли ще й клавіатуру.",
+   "google": "And it turned out that we also took the keyboard."
+  },
+  "snr5": {
+   "heard": "А вийшло так, що ми взяли ще й клавіатуру.",
+   "google": "And it turned out that we also took the keyboard."
+  }
+ },
+ {
+  "topic": "split",
+  "said": "Продавець сказав, що якщо вона сломається,",
+  "ref": "The salesman said that if it breaks,",
+  "clean": {
+   "heard": "Родавець сказав, що, якщо вона сломиється.",
+   "google": "Rodavets said that if it breaks."
+  },
+  "snr5": {
+   "heard": "Продавець сказав, що якщо вона сломиться.",
+   "google": "The seller said that if it breaks."
+  }
+ },
+ {
+  "topic": "split",
+  "said": "то можна буде поміняти на протязі місяця.",
+  "ref": "we can exchange it within a month.",
+  "clean": {
+   "heard": "то можна буде поміняти на протязі місяця.",
+   "google": "then it will be possible to change during the month."
+  },
+  "snr5": {
+   "heard": "то можна буде поміняти на протязі місяця.",
+   "google": "then it will be possible to change during the month."
+  }
+ },
+ {
+  "topic": "dance",
+  "said": "Дивись, як та дівчина класно танцює.",
+  "ref": "Look how well that girl dances.",
+  "clean": {
+   "heard": "Повись, як та дівчина класно танцює.",
+   "google": "Watch how that girl dances coolly."
+  },
+  "snr5": {
+   "heard": "Як та дівчина класно танцює?",
+   "google": "How does that girl dance so well?"
+  }
+ },
+ {
+  "topic": "dance",
+  "said": "У неї, наверно, датчики на ногах.",
+  "ref": "She probably has trackers on her legs.",
+  "clean": {
+   "heard": "У неї, наверно, датчики на ногах.",
+   "google": "She probably has sensors on her legs."
+  },
+  "snr5": {
+   "heard": "У неї, наверно, датчики на нога.",
+   "google": "She probably has sensors on her leg."
+  }
+ },
+ {
+  "topic": "dance",
+  "said": "Я собі тоже хочу такі, але поки нема грошей.",
+  "ref": "I want ones like that too, but I have no money yet.",
+  "clean": {
+   "heard": "Собі то вже хочу таті, але поки нема грошей.",
+   "google": "I already want a dad, but there is no money yet."
+  },
+  "snr5": {
+   "heard": "Тобі тоже хочу стати, але поки нема грошей.",
+   "google": "I want to become you, too, but there is no money yet."
+  }
+ },
+ {
+  "topic": "dance",
+  "said": "Кажуть, вони довго заряджаються.",
+  "ref": "They say they take a long time to charge.",
+  "clean": {
+   "heard": "Кажуть, вони довго заряджаються.",
+   "google": "They say they take a long time to charge."
+  },
+  "snr5": {
+   "heard": "Кажуть, вони довго заряджаються.",
+   "google": "They say they take a long time to charge."
+  }
+ },
+ {
+  "topic": "music",
+  "said": "Включи якусь музику, а то дуже тихо.",
+  "ref": "Turn on some music, it's too quiet.",
+  "clean": {
+   "heard": "Ключи якусь музику, а то дуже тихо.",
+   "google": "Turn on some music, but it's very quiet."
+  },
+  "snr5": {
+   "heard": "чи якусь музику, а то дуже тихо.",
+   "google": "or some music, or very quietly."
+  }
+ },
+ {
+  "topic": "music",
+  "said": "Тільки не цю, вона мені надоїла.",
+  "ref": "Just not this one, I'm sick of it.",
+  "clean": {
+   "heard": "Тільки не цю вона мені надоїла.",
+   "google": "But she didn't get tired of me."
+  },
+  "snr5": {
+   "heard": "Тільки не цю, вона мені надоїла.",
+   "google": "Just not this one, I was fed up with her."
+  }
+ },
+ {
+  "topic": "music",
+  "said": "Зроби трохи тихіше, я тебе не слишу.",
+  "ref": "Turn it down a bit, I can't hear you.",
+  "clean": {
+   "heard": "Роби трохи тихі, що я тебе не слишу.",
+   "google": "Be quiet so I can't hear you."
+  },
+  "snr5": {
+   "heard": "Роби трохи дикий, щоб я тебе не слышила.",
+   "google": "Be a little wild so I don't hear you."
+  }
+ },
+ {
+  "topic": "music",
+  "said": "Во, ця пісня нормальна, оставляй.",
+  "ref": "There, this song is good, leave it.",
+  "clean": {
+   "heard": "Во, ця пісня нормальна. Оставляй.",
+   "google": "Wow, this song is okay. leave it"
+  },
+  "snr5": {
+   "heard": "Го, ця пісня нормальна, поставляй.",
+   "google": "Go, this song is normal, deliver."
+  }
+ },
+ {
+  "topic": "food",
+  "said": "Я пішов їсти, буду через десять хвилин.",
+  "ref": "I'm going to eat, I'll be back in ten minutes.",
+  "clean": {
+   "heard": "Пішов їсти, буду через десять хвилин.",
+   "google": "I went to eat, I'll be back in ten minutes."
+  },
+  "snr5": {
+   "heard": "Пішов їсти, буду через десять хвилин.",
+   "google": "I went to eat, I'll be back in ten minutes."
+  }
+ },
+ {
+  "topic": "food",
+  "said": "Мама наварила борща, так пахне на всю хату.",
+  "ref": "Mom made borscht, the whole house smells of it.",
+  "clean": {
+   "heard": "Мама нававила борша, так пахне на всю хату.",
+   "google": "Mom made borscht, the whole house smells like that."
+  },
+  "snr5": {
+   "heard": "Мама набавила борша, как пахне на всю хату.",
+   "google": "Mom bought borscht, as it smells all over the house."
+  }
+ },
+ {
+  "topic": "food",
+  "said": "Чайник закіпів, зараз ще чаю зроблю.",
+  "ref": "The kettle boiled, I'll make some tea now too.",
+  "clean": {
+   "heard": "Айник закипів, зараз ще чай зроблю.",
+   "google": "Ainyk has boiled, now I will make tea."
+  },
+  "snr5": {
+   "heard": "Айник сатів за вас ще час зроблю.",
+   "google": "I will make Ainyk sats for you in time."
+  }
+ },
+ {
+  "topic": "food",
+  "said": "Ти шо їв сьогодні?",
+  "ref": "What did you eat today?",
+  "clean": {
+   "heard": "Ти що їве сьогодні?",
+   "google": "What are you eating today?"
+  },
+  "snr5": {
+   "heard": "Це що ніби сьогодні?",
+   "google": "What is it like today?"
+  }
+ },
+ {
+  "topic": "night",
+  "said": "У нас уже третя ночі, а я досі не сплю.",
+  "ref": "It's already three at night here and I'm still not asleep.",
+  "clean": {
+   "heard": "Нас уже третя ночі, а я досі не сплю.",
+   "google": "It's three in the morning, and I'm still awake."
+  },
+  "snr5": {
+   "heard": "У нас вже третя ночі, а я досі не спиту.",
+   "google": "It's three in the morning, and I'm still awake."
+  }
+ },
+ {
+  "topic": "night",
+  "said": "Сусіди знову сверлять стіну.",
+  "ref": "The neighbors are drilling the wall again.",
+  "clean": {
+   "heard": "Сусіди знову зверлять стіну.",
+   "google": "Neighbors will turn the wall again."
+  },
+  "snr5": {
+   "heard": "Сусіди знову зарлять стіну.",
+   "google": "The neighbors will dig up the wall again."
+  }
+ },
+ {
+  "topic": "night",
+  "said": "Голова болить від цього шуму.",
+  "ref": "My head hurts from this noise.",
+  "clean": {
+   "heard": "Голова болить від всього шуму.",
+   "google": "My head hurts from all the noise."
+  },
+  "snr5": {
+   "heard": "Голова болить від всього шум.",
+   "google": "My head hurts from all the noise."
+  }
+ },
+ {
+  "topic": "night",
+  "said": "Світло могли б і не виключати.",
+  "ref": "They could at least not turn off the power.",
+  "clean": {
+   "heard": "Світло могли б і не виключати.",
+   "google": "The light could not be turned off."
+  },
+  "snr5": {
+   "heard": "Світло могли б і не виключати.",
+   "google": "The light could not be turned off."
+  }
+ },
+ {
+  "topic": "friends",
+  "said": "Мій друг зараз зайде, він трохи стісняється.",
+  "ref": "My friend will join now, he's a bit shy.",
+  "clean": {
+   "heard": "Їй друг зараз зайде, він трохи зтіснюється.",
+   "google": "Her friend will come in now, he is a little cramped."
+  },
+  "snr5": {
+   "heard": "Мій друг зараз зайде, він трохи зтісняється.",
+   "google": "My friend will come in now, he is a little shy."
+  }
+ },
+ {
+  "topic": "friends",
+  "said": "Не лякай його, він тут перший раз.",
+  "ref": "Don't scare him, it's his first time here.",
+  "clean": {
+   "heard": "Не лякай його, він тут перший раз.",
+   "google": "Don't scare him, he's here for the first time."
+  },
+  "snr5": {
+   "heard": "Не лякай його, він тут перший раз.",
+   "google": "Don't scare him, he's here for the first time."
+  }
+ },
+ {
+  "topic": "friends",
+  "said": "Він по-англійськи взагалі не понімає.",
+  "ref": "He doesn't understand English at all.",
+  "clean": {
+   "heard": "Ін по-англійськи взагалі не понімає.",
+   "google": "Ying doesn't understand English at all."
+  },
+  "snr5": {
+   "heard": "Імпобангійських взагалі не погріна є.",
+   "google": "There are no Pogronas of Impobangia at all."
+  }
+ },
+ {
+  "topic": "friends",
+  "said": "Дай йому добавитись у друзі.",
+  "ref": "Let him add you as a friend.",
+  "clean": {
+   "heard": "Дай йому додавитись у друзі.",
+   "google": "Let him add you as a friend."
+  },
+  "snr5": {
+   "heard": "Дай йому додавитись у друзя.",
+   "google": "Let him add you as a friend."
+  }
+ },
+ {
+  "topic": "friends",
+  "said": "Нажми на нього і там буде кнопка.",
+  "ref": "Click on him and there will be a button.",
+  "clean": {
+   "heard": "Аж ми на нього і там буде кнопка.",
+   "google": "When we click on it, there will be a button."
+  },
+  "snr5": {
+   "heard": "Аж ми на нього і там буде кнопка.",
+   "google": "When we click on it, there will be a button."
+  }
+ },
+ {
+  "topic": "drive",
+  "said": "Машина в мене стара, але їздить нормально.",
+  "ref": "My car is old, but it drives fine.",
+  "clean": {
+   "heard": "Машина в мене стара, але їздить нормально.",
+   "google": "My car is old, but it drives normally."
+  },
+  "snr5": {
+   "heard": "Машина в мене стара, але їздить нормально.",
+   "google": "My car is old, but it drives normally."
+  }
+ },
+ {
+  "topic": "drive",
+  "said": "Тільки зимою погано заводиться.",
+  "ref": "It just starts badly in winter.",
+  "clean": {
+   "heard": "Тільки зимою погону заводиться.",
+   "google": "Only in winter is the chase started."
+  },
+  "snr5": {
+   "heard": "Тільки зимою погону не водиться.",
+   "google": "Only in the winter is there no hunting."
+  }
+ },
+ {
+  "topic": "drive",
+  "said": "Акумулятор нада буде поміняти.",
+  "ref": "The battery will need to be replaced.",
+  "clean": {
+   "heard": "Акумулятор нада буде поміняти.",
+   "google": "The battery will be replaced soon."
+  },
+  "snr5": {
+   "heard": "Акумулятор нада буде поміняти.",
+   "google": "The battery will be replaced soon."
+  }
+ },
+ {
+  "topic": "drive",
+  "said": "Бензин подорожав, тому їжджу рідко.",
+  "ref": "Gas got more expensive, so I rarely drive.",
+  "clean": {
+   "heard": "Гензін подорожував, тому їжджу рідко.",
+   "google": "Genzin traveled, so I rarely go."
+  },
+  "snr5": {
+   "heard": "Там зер подорожного в тому їжджу рідко.",
+   "google": "I rarely travel there."
+  }
+ }
+]

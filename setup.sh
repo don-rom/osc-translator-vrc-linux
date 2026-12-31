@@ -7,6 +7,8 @@
 #   ./setup.sh            — усе
 #   ./setup.sh python     — лише venv
 #   ./setup.sh native     — лише whisper.cpp / parakeet-serve
+#   ./setup.sh context    — додатково: редактор перекладу (llama.cpp + Gemma 4,
+#                           ~5 ГБ завантаження). Виправляє переклад за контекстом
 #   GGML_VULKAN=OFF ./setup.sh native   — зібрати без GPU (лише CPU)
 set -euo pipefail
 
@@ -16,6 +18,10 @@ cd "$PROJECT_DIR"
 # Перевірений коміт whisper.cpp (у ньому вже є Parakeet).
 WHISPER_CPP_REPO="https://github.com/ggml-org/whisper.cpp.git"
 WHISPER_CPP_COMMIT="6fc7c33b4c3a2cec83e4b65abd5e96a890480375"
+LLAMA_CPP_REPO="https://github.com/ggml-org/llama.cpp.git"
+LLAMA_CPP_COMMIT="6ea86e84164929ef675bc0dbbfaef131f9117427"
+CONTEXT_MODEL_FILE="gemma-4-E4B-it-Q4_K_M.gguf"
+CONTEXT_MODEL_URL="https://huggingface.co/unsloth/gemma-4-E4B-it-GGUF/resolve/main/$CONTEXT_MODEL_FILE"
 # Python 3.12: системний, або той, що встановив uv (`uv python install 3.12`).
 if [ -z "${PYTHON:-}" ]; then
     if command -v python3.12 >/dev/null; then
@@ -84,11 +90,46 @@ setup_native() {
     step "Готово: $(ls whisper-cpp-src/build/bin/parakeet-serve)"
 }
 
+setup_context() {
+    for t in git cmake c++ make curl; do
+        command -v "$t" >/dev/null || die "потрібен '$t'"
+    done
+    if [ "$GGML_VULKAN" = "ON" ] && ! command -v glslc >/dev/null; then
+        die "для Vulkan потрібен glslc (Arch: shaderc vulkan-headers; Debian/Ubuntu: glslc libvulkan-dev). Або GGML_VULKAN=OFF."
+    fi
+
+    mkdir -p translate-llm
+    if [ ! -d translate-llm/src/.git ]; then
+        step "Завантажую llama.cpp ${LLAMA_CPP_COMMIT:0:8}"
+        git init --quiet translate-llm/src
+        git -C translate-llm/src remote add origin "$LLAMA_CPP_REPO"
+    fi
+    git -C translate-llm/src fetch --quiet --depth 1 origin "$LLAMA_CPP_COMMIT"
+    git -C translate-llm/src checkout --quiet "$LLAMA_CPP_COMMIT"
+
+    step "Збираю llama-server (Vulkan=$GGML_VULKAN, -j$JOBS) — це кілька хвилин"
+    cmake -S translate-llm/src -B translate-llm/src/build \
+        -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF \
+        -DGGML_VULKAN="$GGML_VULKAN" -DLLAMA_CURL=OFF
+    cmake --build translate-llm/src/build -j"$JOBS" --target llama-server
+
+    if [ ! -f "translate-llm/$CONTEXT_MODEL_FILE" ]; then
+        step "Завантажую $CONTEXT_MODEL_FILE (~5 ГБ)"
+        # .part — щоб обірване завантаження не видавало себе за готову модель.
+        curl -fL -C - -o "translate-llm/$CONTEXT_MODEL_FILE.part" "$CONTEXT_MODEL_URL"
+        mv "translate-llm/$CONTEXT_MODEL_FILE.part" "translate-llm/$CONTEXT_MODEL_FILE"
+    fi
+    # Останнім: поки цього файлу немає, бот вважає, що редактор не встановлено.
+    cp translate-llm/src/build/bin/llama-server translate-llm/
+    step "Редактор перекладу готовий, перекладач увімкне його сам"
+}
+
 case "${1:-all}" in
     python) setup_python ;;
     native) setup_native ;;
+    context) setup_context ;;
     all)    setup_python; setup_native ;;
-    *)      die "невідомий аргумент: $1 (python | native | all)" ;;
+    *)      die "невідомий аргумент: $1 (python | native | context | all)" ;;
 esac
 
 step "Усе готово. Запуск: ./start.sh"

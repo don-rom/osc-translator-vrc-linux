@@ -4,6 +4,7 @@
 /venv_backup/
 /whisper-cpp/
 /whisper-cpp-src/
+/translate-llm/
 __pycache__/
 /bench/fleurs/
 /bench/results/*.html

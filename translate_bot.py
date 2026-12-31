@@ -18,6 +18,7 @@ import numpy as np
 from pythonosc import udp_client, dispatcher, osc_server
 from googletrans import Translator
 from googletrans.constants import LANGUAGES
+import context_editor
 try:
     import requests
 except ImportError:
@@ -131,6 +132,8 @@ WHISPER_LIB_ENV = WHISPER_CPP_DIR  # LD_LIBRARY_PATH
 PARAKEET_DIR    = os.path.join(BASE_DIR, "whisper-cpp-src")
 PARAKEET_CLI    = os.path.join(PARAKEET_DIR, "build", "bin", "parakeet-cli")
 PARAKEET_SERVE_BIN = os.path.join(PARAKEET_DIR, "build", "bin", "parakeet-serve")
+CONTEXT_DIR     = os.path.join(BASE_DIR, "translate-llm")   # редактор перекладу
+CONTEXT_SERVER_BIN = os.path.join(CONTEXT_DIR, "llama-server")
 _parakeet_lock  = threading.Lock()
 _parakeet_proc  = None
 PARAKEET_READY_TIMEOUT = 120  # с на завантаження моделі у VRAM
@@ -496,7 +499,8 @@ def kill_stale_processes():
     killed_copy = False
     for pid, args in list(_running_commands()):
         is_copy = _is_bot_command(args)
-        if not is_copy and args[0] not in (WHISPER_SERVER_BIN, PARAKEET_SERVE_BIN):
+        if not is_copy and args[0] not in (WHISPER_SERVER_BIN, PARAKEET_SERVE_BIN,
+                                               CONTEXT_SERVER_BIN):
             continue
         if is_copy:
             print(f"{YELLOW}[Система]{RESET} Знімаю попередню копію бота (PID {pid}) — "
@@ -684,6 +688,48 @@ def translate_text(text):
         status("translate", "down")
     return text, False
 
+# ── Редактор перекладу ────────────────────────────────────────────────────────
+# Необов'язковий: вмикається сам, якщо виконати ./setup.sh context.
+# VRC_CONTEXT=0 вимикає, VRC_CONTEXT_NGL — скільки шарів тримати у відеопам'яті.
+CONTEXT_GPU_LAYERS = "14"
+_editor = None
+
+def start_context_editor():
+    global _editor
+    files = context_editor.find_files(CONTEXT_DIR)
+    if os.environ.get("VRC_CONTEXT") == "0" or not files:
+        return
+    if not context_editor.supports(SRC_LANG, DEST_LANG):
+        print(f"{YELLOW}[Контекст]{RESET} Виправлення перекладу працює лише "
+              f"з української чи російської на англійську.")
+        return
+    _editor = context_editor.ContextEditor(
+        *files, gpu_layers=os.environ.get("VRC_CONTEXT_NGL", CONTEXT_GPU_LAYERS),
+        preexec=_die_with_parent,
+        log=lambda text: print(f"{CYAN}[Контекст]{RESET} Редактор перекладу {text}"))
+    _editor.start()
+
+UNSURE_MARK = "❓ "
+
+def translate_line(text):
+    """(переклад, оригінал для показу, чи перекладено).
+
+    Показаний оригінал — те, як бота зрозуміли, вже виправлене. Якщо редактор
+    не певен, лишається переклад Google і почутий текст із позначкою ❓: краще
+    повторити фразу, ніж думати, що сказав одне, а в чаті інше.
+    """
+    literal, ok = translate_text(text)
+    if _editor is None:
+        return literal, text, ok
+    result = _editor.edit(text, literal if ok else None)
+    if result is None:
+        return literal, UNSURE_MARK + text if ok else text, ok
+    fixed, translated = result
+    if fixed != text:
+        print(f"{CYAN}[Контекст]{RESET} почуто:     {text}\n"
+              f"{CYAN}[Контекст]{RESET} виправлено: {fixed}")
+    return translated, fixed, True
+
 def format_line(translated, original, ok, counter=""):
     """Рядок для чатбоксу; без перекладу — оригінал з ⚠ замість мітки мов."""
     if counter:
@@ -766,7 +812,7 @@ def queue_worker_ptt():
             uk_chunks    = split_into_lines(full_user_text)
             total_chunks = len(uk_chunks)
             for i, uk_text in enumerate(uk_chunks):
-                en_text, ok = translate_text(uk_text)
+                en_text, uk_text, ok = translate_line(uk_text)
                 counter = f"[{i+1}/{total_chunks}]" if total_chunks > 1 else ""
                 display_text = format_line(en_text, uk_text, ok, counter)
                 if send_segment(en_text, uk_text, i + 1, total_chunks, final=True, ok=ok):
@@ -861,7 +907,7 @@ def display_worker():
                     send_to_vrc("")
                 continue
             uk_segment, index, last = item
-            en_segment, ok = translate_text(uk_segment)
+            en_segment, uk_segment, ok = translate_line(uk_segment)
             only_chunk = last and index == 1
             display_text = format_line(en_segment, uk_segment, ok,
                                        "" if only_chunk else f"[{index}]")
@@ -985,6 +1031,7 @@ class MicRecorder:
 def voice_recognition_loop():
     threading.Thread(target=transcribe_worker, daemon=True).start()
     threading.Thread(target=display_worker, daemon=True).start()
+    start_context_editor()
 
     recorder = MicRecorder()
 
