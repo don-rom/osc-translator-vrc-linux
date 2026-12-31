@@ -293,8 +293,8 @@ process holds 9001. Then you have three options:
 1. **Forwarding (recommended).** Configure that app to forward the packets it
    gets from VRChat to `127.0.0.1:9002`. Many OSC tools can do this (forward,
    OSC router, OSC relay).
-2. **Do nothing.** Translation works, but the bot cannot tell when you are
-   muted in game and translates all the time.
+2. **Close that program** and restart the bot. Without forwarding, the bot never
+   learns that you unmuted, assumes you are muted and **translates nothing**.
 3. **Redirect VRChat.** The Steam launch option `--osc=9000:127.0.0.1:9002`
    makes the game send to 9002. Port 9001 then gets nothing, so only do this if
    the other app does not need that data.
@@ -309,7 +309,7 @@ ss -lunp | grep -E ':900[0-2]'
 
 | Backend | Runs on | Default model | Size | Notes |
 |---|---|---|---|---|
-| **parakeet** | GPU (Vulkan) | Parakeet TDT 0.6B v3 q8_0 | ~640 MB | most accurate; 25 European languages with auto-detection |
+| **parakeet** | GPU (Vulkan) | Parakeet TDT 0.6B v3 q8_0 | ~640 MB | fastest and accurate; 25 European languages with auto-detection |
 | **gpu** | GPU (Vulkan) | Whisper medium | 1.5 GB | also tiny, base, small, large-v3, large-v3-turbo |
 | **cpu** | CPU | faster-whisper medium (int8) | 1.5 GB | works without a GPU |
 | **moonshine** | CPU (ONNX) | Moonshine base-uk | small | Ukrainian only; non-commercial model license |
@@ -333,17 +333,18 @@ FLEURS uk_ua (30 utterances), real-time mode, RX 9060 XT. Scripts live in
 |---|---|---|
 | Parakeet q8_0 / f16 / f32 (GPU) | **5.7 %** | 0.06 s |
 | Parakeet q4_0 (GPU) | 7.3 % | 0.06 s |
-| Whisper large-v3 (GPU) | 11.2 % | 0.66 s |
+| Whisper large-v3 (GPU) | **4.7 %** | 0.66 s |
 | Whisper medium (CPU, int8) | 11.4 % | 2.35 s |
 | Moonshine base-uk (CPU) | 13.2 % | 0.42 s |
-| Whisper small (GPU) | 25.5 % | 0.24 s |
+| Whisper small (GPU) | 18.3 % | 0.24 s |
 
 1. **q8_0 is as accurate as f32** and takes 638 MiB instead of 2.4 GiB, which
    is why Quick start uses it.
 2. **The delay after a phrase is not the model.** Of roughly 6 seconds,
    recognition takes 0.06 s; the rest is translation and output pacing.
-3. **"GPU" means faster, not more accurate.** With the same model,
-   faster-whisper on CPU beats whisper.cpp on Vulkan.
+3. **Whisper large-v3 on GPU is slightly more accurate than Parakeet but ~10×
+   slower.** On 30 utterances a 1 % gap is small. This used to say 11.2 %: the
+   bot inserted a stray space inside words.
 
 ## Running by hand and environment variables
 

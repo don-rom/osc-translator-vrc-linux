@@ -17,6 +17,7 @@ import tempfile
 import numpy as np
 from pythonosc import udp_client, dispatcher, osc_server
 from googletrans import Translator
+from googletrans.constants import LANGUAGES
 try:
     import requests
 except ImportError:
@@ -92,6 +93,9 @@ MIN_CHUNK_DELAY  = 0.45
 MAX_CHUNK_DELAY  = 1.60
 MAX_FINAL_DELAY  = 2.50
 BACKLOG_DECAY    = 0.75
+# VRChat за надто часті повідомлення глушить чатбокс на ~30 с. Офіційного числа
+# немає; за спостереженнями гравців межа — близько 1.25–1.5 с.
+CHATBOX_MIN_INTERVAL = 1.3
 
 # ── Життєвий цикл дочірніх процесів ──────────────────────────────────────────
 # whisper-server / parakeet-serve тримають модель у VRAM і живуть стільки ж,
@@ -130,6 +134,7 @@ PARAKEET_SERVE_BIN = os.path.join(PARAKEET_DIR, "build", "bin", "parakeet-serve"
 _parakeet_lock  = threading.Lock()
 _parakeet_proc  = None
 PARAKEET_READY_TIMEOUT = 120  # с на завантаження моделі у VRAM
+PARAKEET_REPLY_TIMEOUT = 30   # с на одну фразу (зазвичай ~0.1 с)
 
 def parakeet_model_file(model_size):
     """
@@ -191,21 +196,40 @@ def stop_parakeet_serve(graceful=True):
 atexit.register(stop_parakeet_serve)
 
 # ── Аргументи ─────────────────────────────────────────────────────────────────
+def _number_arg(text, default, name):
+    """Число з аргументу. Кожне окремо: раніше одна описка («12,5» чи «800 »)
+    мовчки скидала ВСІ налаштування — мови, модель і режим — до типових."""
+    try:
+        return type(default)(float(text.strip().replace(",", ".")))
+    except (ValueError, OverflowError):
+        print(f"{YELLOW}[Параметри]{RESET} {name}: «{text}» — не число, беру {default}.")
+        return default
+
+# Коди країн, які часто пишуть замість кодів мов.
+LANG_ALIASES = {"ua": "uk", "jp": "ja", "cz": "cs", "kr": "ko", "cn": "zh-cn",
+                "zh": "zh-cn", "gr": "el", "dk": "da"}
+
+def _language_arg(text, allow_auto=False):
+    code = text.strip().lower()
+    code = LANG_ALIASES.get(code, code)
+    if code in LANGUAGES or (allow_auto and code == "auto"):
+        return code
+    print(f"{RED}[Параметри]{RESET} Невідомий код мови «{text}». "
+          f"Приклади: uk, en, de, pl, ja.")
+    status("error", f"невідомий код мови «{text}»")
+    sys.exit(1)
+
 if len(sys.argv) >= 7:
-    try:
-        DELAY_DISPLAY     = float(sys.argv[1])
-        SRC_LANG          = sys.argv[2]
-        DEST_LANG         = sys.argv[3]
-        SILENCE_THRESHOLD = int(sys.argv[4])
-        MODEL_SIZE        = sys.argv[5]
-        BOT_MODE          = sys.argv[6]
-    except Exception:
-        pass
+    DELAY_DISPLAY     = _number_arg(sys.argv[1], DELAY_DISPLAY, "Час відображення")
+    SRC_LANG          = _language_arg(sys.argv[2], allow_auto=True)
+    DEST_LANG         = _language_arg(sys.argv[3])
+    SILENCE_THRESHOLD = _number_arg(sys.argv[4], SILENCE_THRESHOLD, "Поріг шуму")
+    MODEL_SIZE        = sys.argv[5]
+    BOT_MODE          = sys.argv[6]
 if len(sys.argv) >= 8:
-    try:
-        DEVICE = sys.argv[7].lower()
-    except Exception:
-        pass
+    DEVICE = sys.argv[7].lower()
+# Моделям розпізнавання потрібен код без регіону: «zh», а не «zh-cn».
+STT_LANG = SRC_LANG.split("-")[0]
 
 def model_file(size):
     return os.path.join(WHISPER_CPP_DIR, f"ggml-{size}.bin")
@@ -234,8 +258,24 @@ def wav_bytes(audio_f32, sample_rate=16000):
     return buf
 
 # ── whisper-server: старт / зупинка ───────────────────────────────────────────
+def _free_port(preferred):
+    """preferred, якщо вільний, інакше будь-який вільний TCP-порт."""
+    for port in (preferred, 0):
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            try:
+                sock.bind((WHISPER_SERVER_HOST, port))
+                return sock.getsockname()[1]
+            except OSError:
+                pass
+    return preferred
+
 def start_whisper_server():
-    global _whisper_server_proc
+    global _whisper_server_proc, WHISPER_SERVER_URL
+    # На 8081 може стояти чужий веб-сервер. Він відповідав на перевірку нижче,
+    # бот вважав його своїм whisper-server і слав йому записи голосу.
+    port = _free_port(WHISPER_SERVER_PORT)
+    WHISPER_SERVER_URL = f"http://{WHISPER_SERVER_HOST}:{port}"
     env = os.environ.copy()
     env["LD_LIBRARY_PATH"] = WHISPER_LIB_ENV + ":" + env.get("LD_LIBRARY_PATH", "")
     _whisper_server_proc = subprocess.Popen(
@@ -243,8 +283,8 @@ def start_whisper_server():
             WHISPER_SERVER_BIN,
             "-m", model_file(MODEL_SIZE),
             "--host", WHISPER_SERVER_HOST,
-            "--port", str(WHISPER_SERVER_PORT),
-            "-l", SRC_LANG,
+            "--port", str(port),
+            "-l", STT_LANG,
         ],
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
@@ -322,7 +362,10 @@ def transcribe_gpu(audio_f32, language):
             data  = {"language": language, "response_format": "json"}
             resp  = _http.post(f"{WHISPER_SERVER_URL}/inference", files=files, data=data, timeout=30)
             if resp.status_code == 200:
-                return resp.json().get("text", "").strip()
+                # Сервер ставить \n після кожних ~60 символів, часто посеред
+                # слова («моз\nку»). Нове слово починається з пробілу, тож
+                # перенос просто прибираємо.
+                return resp.json().get("text", "").replace("\n", "").strip()
             print(f"{RED}[GPU]{RESET} HTTP {resp.status_code}: {resp.text}")
             return ""
         except Exception as e:
@@ -373,17 +416,25 @@ def _ask_parakeet(path):
     except OSError:
         proc.wait()
         return None
+    # Якщо процес завис (напр. збій GPU), readline() чекав би вічно, і бот
+    # глух до перезапуску. Убитий процес підніме _revive().
+    watchdog = threading.Timer(PARAKEET_REPLY_TIMEOUT, proc.kill)
+    watchdog.daemon = True
+    watchdog.start()
     lines = []
-    while True:
-        line = proc.stdout.readline()
-        if not line:
-            proc.wait()
-            return None
-        line = line.rstrip("\n")
-        if line == "###END###":
-            return " ".join(lines).strip()
-        if line:
-            lines.append(line)
+    try:
+        while True:
+            line = proc.stdout.readline()
+            if not line:
+                proc.wait()
+                return None
+            line = line.rstrip("\n")
+            if line == "###END###":
+                return " ".join(lines).strip()
+            if line:
+                lines.append(line)
+    finally:
+        watchdog.cancel()
 
 def transcribe_moonshine_fn(audio_f32, language):
     try:
@@ -456,25 +507,16 @@ def kill_stale_processes():
         except OSError:
             pass
 
-    # чекаємо, поки звільняться обидва порти: whisper-server і OSC. Інакше наш
-    # процес тихо не стане на них і бот буде «живий, але глухий».
-    # OSC-порт чекаємо лише якщо справді знімали копію бота: інакше його може
-    # законно тримати інша програма, і чекати марно (бот тоді стане на fallback).
-    ports = [(WHISPER_SERVER_HOST, WHISPER_SERVER_PORT)]
-    if killed_copy:
-        ports.append((VRC_IP, LISTEN_PORT))
-    for host, port in ports:
-        for _ in range(24):
-            udp = port == LISTEN_PORT
-            sock = socket.socket(socket.AF_INET,
-                                 socket.SOCK_DGRAM if udp else socket.SOCK_STREAM)
+    # Чекаємо, поки звільниться OSC-порт, інакше бот стане на запасний і буде
+    # «живий, але глухий». Лише якщо справді знімали копію бота: інакше порт
+    # законно тримає інша програма, і чекати марно.
+    for _ in range(24 if killed_copy else 0):
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
             try:
-                sock.bind((host, port))
+                sock.bind((VRC_IP, LISTEN_PORT))
                 break
             except OSError:
                 time.sleep(0.25)
-            finally:
-                sock.close()
 
 kill_stale_processes()
 
@@ -585,11 +627,16 @@ shown_words      = []  # слова поточної фрази, які вже �
 # один процес — інакше два джерела перебивають одне одного. Тому в цьому режимі
 # ми не чіпаємо OSC взагалі, а віддаємо структуровані рядки в stdout; хто їх
 # читає — той і вирішує, як показувати.
+_last_sent = 0.0
+
 def send_to_vrc(text):
+    global _last_sent
     if PIPE_MODE:
         # Порожній рядок — команда прибрати чатбокс.
         emit({"t": "clear"} if not text else {"t": "raw", "text": text})
         return
+    time.sleep(max(0.0, _last_sent + CHATBOX_MIN_INTERVAL - time.monotonic()))
+    _last_sent = time.monotonic()
     try:
         client.send_message("/chatbox/input", [text, True, False])
     except Exception:
@@ -727,10 +774,16 @@ def queue_worker_ptt():
                     send_to_vrc(display_text)
 
                 base = DELAY_DISPLAY if total_chunks == 1 else 4.0
-                backlog = msg_queue.qsize()
-                delay = adaptive_delay(base, backlog, MIN_CHUNK_DELAY)
-                time.sleep(delay)
-            send_to_vrc("")
+                # Нова фраза не чекає, поки стара довисить увесь свій час:
+                # досить MAX_FINAL_DELAY, щоб її встигли прочитати.
+                started = time.monotonic()
+                while time.monotonic() - started < base:
+                    if (not msg_queue.empty()
+                            and time.monotonic() - started >= MAX_FINAL_DELAY):
+                        break
+                    time.sleep(0.05)
+            if msg_queue.empty():
+                send_to_vrc("")
             msg_queue.task_done()
         except Exception as e:
             print(f"Помилка черги: {e}")
@@ -831,7 +884,13 @@ def transcribe_worker():
                 continue
             arr  = np.frombuffer(audio_bytes, dtype=np.int16).astype(np.float32) / 32768.0
             _t0 = time.time()
-            text = transcribe(arr, SRC_LANG)
+            try:
+                text = transcribe(arr, STT_LANG)
+            except Exception as e:
+                # Далі йдемо з порожнім текстом: фінальний прохід мусить
+                # скинути стан, інакше слова фрази потраплять у наступну.
+                print(f"{RED}[Розпізнавання]{RESET} {e}")
+                text = ""
             _elapsed = time.time() - _t0
             audio_sec = len(arr) / 16000.0
             print(f"{CYAN}[Час обробки]{RESET} {_elapsed:.2f}с  "
@@ -843,8 +902,9 @@ def transcribe_worker():
                 if text.strip():
                     print(f"{GREEN}[Почуто]{RESET} {text}")
                 else:
-                    print(f"{YELLOW}[Почуто]{RESET} (порожньо — бекенд не повернув тексту; "
-                          f"фраза збережена в /tmp/vrc_parakeet_last.wav)")
+                    saved = ("; фраза збережена в /tmp/vrc_parakeet_last.wav"
+                             if USE_PARAKEET_BACKEND else "")
+                    print(f"{YELLOW}[Почуто]{RESET} (порожньо — бекенд не повернув тексту{saved})")
             if BOT_MODE == "realtime":
                 process_words_dynamic(text, is_final=is_final)
             else:
@@ -939,6 +999,11 @@ def voice_recognition_loop():
         STREAM_TRIGGER_BYTES = int(16000 * 2 * 3.0)
 
     speech_buffer    = bytearray()
+    # Останні ~0.25 с тиші перед фразою. Слово часто починається тихіше за
+    # поріг («п», «с», «ф»), і без цього запасу модель чула його обрізаним.
+    PRE_ROLL_BYTES   = CHUNK_SIZE * 4
+    pre_roll         = bytearray()
+    pre_roll_used    = 0
     silence_counter  = 0
     is_speaking      = False
     last_stream_size = 0
@@ -982,6 +1047,7 @@ def voice_recognition_loop():
 
             if is_vrc_muted and not is_speaking:
                 speech_buffer.clear()
+                pre_roll.clear()   # сказане з вимкненим мікрофоном не беремо
                 last_stream_size = 0
                 continue
 
@@ -990,10 +1056,15 @@ def voice_recognition_loop():
 
             loud = max_volume > SILENCE_THRESHOLD and not is_vrc_muted
             if not loud and not is_speaking:
+                pre_roll.extend(data)
+                del pre_roll[:-PRE_ROLL_BYTES]
                 continue
             if not is_speaking:
                 print(f"{YELLOW}[Голос]{RESET} Запис фрази...")
                 is_speaking = True
+                speech_buffer.extend(pre_roll)
+                pre_roll_used = len(pre_roll)
+                pre_roll.clear()
             speech_buffer.extend(data)
             silence_counter = 0 if loud else silence_counter + len(data)
 
@@ -1006,9 +1077,9 @@ def voice_recognition_loop():
                 is_speaking      = False
                 silence_counter  = 0
                 last_stream_size = 0
-                if len(raw_bytes) < MIN_SPEECH_BYTES:
+                if len(raw_bytes) - pre_roll_used < MIN_SPEECH_BYTES:
                     print(f"{YELLOW}[Голос]{RESET} Фраза занадто коротка "
-                          f"({len(raw_bytes)/(16000*2):.2f}с) — ігноруємо (шум/писк).")
+                          f"({(len(raw_bytes) - pre_roll_used)/(16000*2):.2f}с) — ігноруємо (шум/писк).")
                 else:
                     print(f"{YELLOW}[Голос]{RESET} Фраза записана, відправляємо на обробку...")
                     _transcribe_queue.put((raw_bytes, True))

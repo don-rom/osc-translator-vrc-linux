@@ -167,9 +167,9 @@ elif [ "$device_choice" == "4" ]; then
     bot_device="parakeet"
     device_print="${GREEN}Parakeet TDT 0.6B v3 (GPU/Vulkan)${NC}"
 else
-    WSERVER="$PROJECT_DIR/whisper-cpp/whisper-cli"
+    WSERVER="$PROJECT_DIR/whisper-cpp/whisper-server"
     if [ ! -f "$WSERVER" ]; then
-        echo -e "${RED}[GPU] whisper-cli не знайдено.${NC}"
+        echo -e "${RED}[GPU] whisper-server не знайдено.${NC}"
         read -p "Продовжити на CPU? (y/n): " fb
         [ "$fb" != "y" ] && exit 1
         bot_device="cpu"; device_print="${YELLOW}CPU (fallback)${NC}"
