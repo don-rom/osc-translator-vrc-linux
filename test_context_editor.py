@@ -57,6 +57,14 @@ class Rules(unittest.TestCase):
                     "Кадри падають.\n" + "The phrase means that the frames fall. " * 3):
             self.assertIsNone(parse_answer(bad, *ok), bad)
 
+    def test_no_full_stop_in_the_middle_of_a_sentence(self):
+        google = ("The results will be published", "", "")
+        self.assertEqual(parse_answer("Результати будуть опубліковані.\nThe results will be published.",
+                                      "Результати будуть опубліковані", *google),
+                         ("Результати будуть опубліковані", "The results will be published"))
+        self.assertEqual(parse_answer("Результати опубліковані.\nThe results are out.",
+                                      "Результати опубліковані.", *google)[1], "The results are out.")
+
     def test_real_repetition_is_allowed(self):
         self.assertTrue(parse_answer("Чекай мене тут.\nWait for me here.", "Чекай мене тут.",
                                      "Wait for me here.", "Wait for me here.", "Чекай мене тут."))

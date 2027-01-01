@@ -115,6 +115,13 @@ def sound_similarity(heard, fixed):
     return difflib.SequenceMatcher(None, a, b, autojunk=False).ratio()
 
 
+def _same_ending(text, heard):
+    """Рядок реального часу часто обривається посеред речення, а модель ставить
+    у кінці крапку. Якщо її не було в почутому, прибираємо."""
+    unfinished = heard.rstrip()[-1:] not in tuple(".!?…")
+    return text[:-1] if unfinished and re.search(r"[^.]\.$", text) else text
+
+
 def parse_answer(answer, phrase, literal, previous_answer, previous_phrase):
     """(виправлений рядок, переклад) або None, якщо відповідь підозріла."""
     lines = [line.strip() for line in answer.splitlines() if line.strip()]
@@ -135,7 +142,7 @@ def parse_answer(answer, phrase, literal, previous_answer, previous_phrase):
             and _plain(previous_phrase) != _plain(phrase)
             and before not in _plain(literal or "")):
         return None
-    return fixed, translated
+    return _same_ending(fixed, phrase), _same_ending(translated, phrase)
 
 
 def find_files(directory):

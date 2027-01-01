@@ -385,8 +385,9 @@ Measured on a Radeon RX 9060 XT and a Ryzen 5 7600 (time the editor adds to a li
 | 13 | +1.2 GB | 1.8 s |
 | 99 (whole model) | +3.1 GB | **0.5 s** |
 
-The default is 3 layers, to stay within 2 GB together with Parakeet. If you have
-the memory, keep the whole model on the GPU:
+The default is 0 layers: the CPU does the work and the game keeps the video
+memory. A few layers hardly speed it up. If you have the memory, keep the whole
+model on the GPU:
 
 ```bash
 echo 99 > translate-llm/gpu-layers
@@ -418,7 +419,7 @@ downloads it.
 | `VRC_MIC_TARGET` | PipeWire audio source (see [Step 5](#step-5-microphone)) |
 | `GGML_VK_VISIBLE_DEVICES` | which Vulkan GPU to use |
 | `VRC_CONTEXT=0` | turn the translation editor off |
-| `VRC_CONTEXT_NGL` | how many editor layers to keep in video memory (default 3) |
+| `VRC_CONTEXT_NGL` | how many editor layers to keep in video memory (default 0) |
 | `OSC_CHATBOX_PIPE=1` | osc-chatbox mode: the bot sends no OSC and prints JSON to stdout |
 
 The osc-chatbox protocol, JSON lines on stdout:

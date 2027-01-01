@@ -692,7 +692,7 @@ def translate_text(text):
 # Необов'язковий: вмикається сам, якщо виконати ./setup.sh context.
 # VRC_CONTEXT=0 вимикає. Скільки шарів моделі тримати у відеопам'яті, каже
 # VRC_CONTEXT_NGL або файл translate-llm/gpu-layers (osc-chatbox змінних не передає).
-CONTEXT_GPU_LAYERS = "3"   # разом із Parakeet q8_0 це до 2 ГБ; 99 — уся модель
+CONTEXT_GPU_LAYERS = "0"   # майже без відеопам'яті; 99 — уся модель, вчетверо швидше
 
 def context_gpu_layers():
     value = os.environ.get("VRC_CONTEXT_NGL")

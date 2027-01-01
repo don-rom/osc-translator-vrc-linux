@@ -2,7 +2,7 @@
 """Редактор перекладу на тестових фразах: якість, час і відеопам'ять.
 
     bench/context/run.py [набір] [варіант] [шарів на GPU]
-    bench/context/run.py unseen clean 3
+    bench/context/run.py unseen clean 99
 
 Набори dialogs.json і unseen.json: фрази суржиком, озвучені синтезатором і
 розпізнані Parakeet Ultra (clean — як є, snr5 — із шумом), тож помилки в них
@@ -28,7 +28,7 @@ def vram():
                for f in glob.glob("/sys/class/drm/card*/device/mem_info_vram_used"))
 
 
-name, variant, layers = (sys.argv[1:] + ["unseen", "clean", "3"][len(sys.argv) - 1:])[:3]
+name, variant, layers = (sys.argv[1:] + ["unseen", "clean", "0"][len(sys.argv) - 1:])[:3]
 with open(os.path.join(HERE, name + ".json")) as f:
     phrases = json.load(f)
 files = context_editor.find_files(
