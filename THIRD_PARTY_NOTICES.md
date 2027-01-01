@@ -32,6 +32,7 @@ governed by its own license.
 | NVIDIA Parakeet TDT 0.6B v3 (GGUF conversion by ggml-org) | **CC-BY-4.0**, © NVIDIA | <https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3>, <https://huggingface.co/ggml-org/parakeet-GGUF> |
 | OpenAI Whisper (ggml conversions) | MIT, © OpenAI | <https://github.com/openai/whisper>, <https://huggingface.co/ggerganov/whisper.cpp> |
 | faster-whisper (CTranslate2 conversions of Whisper) | MIT | <https://huggingface.co/Systran> |
+| Gemma 4 E4B (GGUF by Unsloth; optional, `./setup.sh context`) | Apache-2.0, © Google | <https://huggingface.co/google/gemma-4-E4B-it>, <https://huggingface.co/unsloth/gemma-4-E4B-it-GGUF> |
 | Moonshine base-uk | **Moonshine AI Community License — non-commercial** | <https://moonshine-voice.readthedocs.io/en/latest/license/> |
 
 **Moonshine Ukrainian model:** unlike the Moonshine library, the non-English

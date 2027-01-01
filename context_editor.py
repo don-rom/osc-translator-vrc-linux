@@ -147,7 +147,7 @@ def find_files(directory):
 
 
 class ContextEditor:
-    def __init__(self, server, model, gpu_layers, timeout=1.5, threads=4,
+    def __init__(self, server, model, gpu_layers, timeout=3.5, threads=4,
                  preexec=None, log=print):
         self._command = [server, "-m", model, "--host", HOST,
                          "-ngl", str(gpu_layers), "-t", str(threads),

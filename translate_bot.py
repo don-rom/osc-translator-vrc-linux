@@ -690,8 +690,25 @@ def translate_text(text):
 
 # ── Редактор перекладу ────────────────────────────────────────────────────────
 # Необов'язковий: вмикається сам, якщо виконати ./setup.sh context.
-# VRC_CONTEXT=0 вимикає, VRC_CONTEXT_NGL — скільки шарів тримати у відеопам'яті.
-CONTEXT_GPU_LAYERS = "14"
+# VRC_CONTEXT=0 вимикає. Скільки шарів моделі тримати у відеопам'яті, каже
+# VRC_CONTEXT_NGL або файл translate-llm/gpu-layers (osc-chatbox змінних не передає).
+CONTEXT_GPU_LAYERS = "3"   # разом із Parakeet q8_0 це до 2 ГБ; 99 — уся модель
+
+def context_gpu_layers():
+    value = os.environ.get("VRC_CONTEXT_NGL")
+    if value is None:
+        try:
+            with open(os.path.join(CONTEXT_DIR, "gpu-layers")) as f:
+                value = f.read()
+        except OSError:
+            value = CONTEXT_GPU_LAYERS
+    value = value.strip()
+    if value.isdigit():
+        return value
+    print(f"{YELLOW}[Контекст]{RESET} Кількість шарів «{value}» — не число, "
+          f"беру {CONTEXT_GPU_LAYERS}.")
+    return CONTEXT_GPU_LAYERS
+
 _editor = None
 
 def start_context_editor():
@@ -704,7 +721,7 @@ def start_context_editor():
               f"з української чи російської на англійську.")
         return
     _editor = context_editor.ContextEditor(
-        *files, gpu_layers=os.environ.get("VRC_CONTEXT_NGL", CONTEXT_GPU_LAYERS),
+        *files, gpu_layers=context_gpu_layers(),
         preexec=_die_with_parent,
         log=lambda text: print(f"{CYAN}[Контекст]{RESET} Редактор перекладу {text}"))
     _editor.start()

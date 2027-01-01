@@ -45,10 +45,11 @@ explains every option.
 9. [Step 7 (optional). osc-chatbox GUI](#step-7-optional-osc-chatbox-gui)
 10. [OSC ports and other OSC apps](#osc-ports-and-other-osc-apps)
 11. [Backends and models](#backends-and-models)
-12. [Running by hand and environment variables](#running-by-hand-and-environment-variables)
-13. [Updating and uninstalling](#updating-and-uninstalling)
-14. [Troubleshooting](#troubleshooting)
-15. [License](#license)
+12. [Context-aware translation](#context-aware-translation)
+13. [Running by hand and environment variables](#running-by-hand-and-environment-variables)
+14. [Updating and uninstalling](#updating-and-uninstalling)
+15. [Troubleshooting](#troubleshooting)
+16. [License](#license)
 
 ## How it works
 
@@ -56,6 +57,7 @@ explains every option.
 microphone ──pw-record──► translate_bot.py ──► speech recognition (GPU or CPU)
                                 │
                                 ├──► Google Translate (over the internet)
+                                ├──► translation editor (optional, local)
                                 │
                                 └──OSC /chatbox/input──► VRChat (UDP 9000)
 
@@ -346,6 +348,50 @@ FLEURS uk_ua (30 utterances), real-time mode, RX 9060 XT. Scripts live in
    slower.** On 30 utterances a 1 % gap is small. This used to say 11.2 %: the
    bot inserted a stray space inside words.
 
+## Context-aware translation
+
+Google Translate sees one line at a time and trusts every word, so it
+translates speech recognition mistakes as they are. The optional editor (a small
+neural model, Gemma 4 E4B, on your own computer) also sees the earlier lines:
+
+| Heard | Google | With the editor |
+|---|---|---|
+| Сусіди знову зверлять стіну | Neighbors will turn the wall again | The neighbors are drilling the wall again<br>↳ Сусіди знову свердлять стіну |
+
+```bash
+./setup.sh context     # builds llama.cpp and downloads a ~5 GB model
+```
+
+The translator then turns the editor on by itself. It works from Ukrainian,
+Russian and surzhyk (a mix of both) to English.
+
+- **The bottom line** shows the corrected phrase, i.e. what was really
+  translated. The model separately checks that both lines mean the same.
+- **❓ before the bottom line**: the editor is not sure or was too slow. You then
+  get Google's translation and the text as heard; better repeat the phrase.
+- For the first seconds, while the model loads, every line has ❓.
+
+On 78 surzhyk test phrases (synthetic voice, real recognition mistakes) about 18
+translations became clearly better, none was found to be worse, and 18 got ❓.
+In 3 phrases the two lines differed slightly without a mark, so treat it as a
+hint, not a guarantee. To repeat: `bench/context/run.py`.
+
+Measured on a Radeon RX 9060 XT and a Ryzen 5 7600 (time the editor adds to a line):
+
+| Layers on GPU | Video memory | Time per line |
+|---|---|---|
+| 0 | +0.2 GB | 2.3 s |
+| 8 | +1.1 GB | 1.9 s |
+| 13 | +1.2 GB | 1.8 s |
+| 99 (whole model) | +3.1 GB | **0.5 s** |
+
+The default is 3 layers, to stay within 2 GB together with Parakeet. If you have
+the memory, keep the whole model on the GPU:
+
+```bash
+echo 99 > translate-llm/gpu-layers
+```
+
 ## Running by hand and environment variables
 
 ```bash
@@ -371,6 +417,8 @@ downloads it.
 |---|---|
 | `VRC_MIC_TARGET` | PipeWire audio source (see [Step 5](#step-5-microphone)) |
 | `GGML_VK_VISIBLE_DEVICES` | which Vulkan GPU to use |
+| `VRC_CONTEXT=0` | turn the translation editor off |
+| `VRC_CONTEXT_NGL` | how many editor layers to keep in video memory (default 3) |
 | `OSC_CHATBOX_PIPE=1` | osc-chatbox mode: the bot sends no OSC and prints JSON to stdout |
 
 The osc-chatbox protocol, JSON lines on stdout:
