@@ -36,7 +36,7 @@ class H(BaseHTTPRequestHandler):
             bad = c.get("verdict") == "different" or c.get("bad", "\\0") in last
             word = "different" if bad else "same"
             self.reply({{"choices": [{{"finish_reason": "length", "message": {{"content": word}},
-                "logprobs": {{"content": [{{"top_logprobs": [{{"token": word, "logprob": -0.1}}]}}]}}}}]}})
+                "logprobs": {{"content": [{{"top_logprobs": [{{"token": word, "logprob": -0.1}}, {{"token": "same" if bad else "different", "logprob": c.get("score", -9)}}]}}]}}}}]}})
             return
         try:
             self.reply({{"choices": [{{"finish_reason": c.get("finish", "stop"),
@@ -164,7 +164,14 @@ class Process(unittest.TestCase):
 
     def test_english_needs_no_translation(self):
         self.assertEqual(self.editor.edit("No idea.", "No idea."), ("No idea.", "No idea."))
-        self.assertIsNone(ContextEditor.edit(self.editor, "To ja ponę.", None))
+        self.assertEqual(self.editor.edit("Uh-huh.", "Uh-huh.", 0.3), ("Uh-huh.", "Uh-huh."))
+        self.assertIsNone(self.editor.edit("Genau.", "Genau.", 0.33))
+        self.assertIsNone(self.editor.edit("To ja ponę.", None))
+
+    def test_unsure_word_needs_a_surer_check(self):
+        self.control(answer="Раз.\nOne.", score=-4.0)
+        self.assertEqual(self.editor.edit("Раз.", "One."), ("Раз.", "One."))
+        self.assertIsNone(self.editor.edit("Раз.", "One.", 0.3))
 
     def test_unfinished_answer_is_rejected(self):
         self.control(answer="Раз.\nCut off", finish="length", bad="One.")

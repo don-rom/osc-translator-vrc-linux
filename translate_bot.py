@@ -9,6 +9,7 @@ import re
 import wave
 import io
 import atexit
+import collections
 import ctypes
 import difflib
 from concurrent.futures import Future
@@ -154,6 +155,7 @@ def start_parakeet_serve(model_size):
     global _parakeet_proc
     env = os.environ.copy()
     env["LD_LIBRARY_PATH"] = WHISPER_LIB_ENV + ":" + env.get("LD_LIBRARY_PATH", "")
+    env["PARAKEET_CONFIDENCE"] = "1"
     if SRC_LANG in ("uk", "ru"):
         # Коротку фразу модель інколи чує іншою мовою («To ja ponę» замість
         # «Та я поняв»). Чітка англійська лишається англійською. Перевірено на
@@ -416,6 +418,26 @@ def transcribe_parakeet(audio_f32, language):
             print(f"{RED}[Parakeet]{RESET} {e}")
             return ""
 
+# Впевненість розпізнавання в останніх словах. Рядок перекладається пізніше, ніж
+# розпізнається, тому шукаємо за самим словом, а не за номером фрази.
+_word_confidence = collections.OrderedDict()
+
+def _remember_confidence(line):
+    for item in line.split()[1:]:
+        word, _, value = item.rpartition("=")
+        try:
+            _word_confidence[word] = float(value)
+        except ValueError:
+            continue
+        _word_confidence.move_to_end(word)
+    while len(_word_confidence) > 300:
+        _word_confidence.popitem(last=False)
+
+def phrase_confidence(text):
+    """Найменша впевненість серед слів рядка; 1.0, якщо бекенд її не дає."""
+    words = [w for w in text.split() if len(re.sub(r"\W", "", w)) > 2] or text.split()
+    return min((_word_confidence.get(w, 1.0) for w in words), default=1.0)
+
 def _ask_parakeet(path):
     """Розпізнаний текст або None, якщо процес помер, не відповівши."""
     proc = _parakeet_proc
@@ -440,7 +462,9 @@ def _ask_parakeet(path):
             line = line.rstrip("\n")
             if line == "###END###":
                 return " ".join(lines).strip()
-            if line:
+            if line.startswith("###CONF###"):
+                _remember_confidence(line)
+            elif line:
                 lines.append(line)
     finally:
         watchdog.cancel()
@@ -760,13 +784,15 @@ def translate_line(text, google=None):
     started = time.monotonic()
     literal, ok = google.result() if google else translate_text(text)
     google_done = time.monotonic()
-    result = _editor.edit(text, literal if ok else None) if _editor else None
+    confidence = phrase_confidence(text)
+    result = _editor.edit(text, literal if ok else None, confidence) if _editor else None
     if result:
         (shown, translated), ok = result, True
     else:
         shown = UNSURE_MARK + text if _editor and ok else text
         translated = literal
     journal("line", heard=text, google=literal, translated=translated, shown=shown, ok=ok,
+            confidence=confidence,
             google_s=round(google_done - started, 2),
             editor_s=round(time.monotonic() - google_done, 2))
     if result and shown != text:

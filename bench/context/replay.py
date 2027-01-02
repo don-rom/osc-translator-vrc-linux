@@ -31,7 +31,7 @@ for n, line in enumerate(lines, 1):
         editor._history.clear()
     previous = line["time"]
     started = time.monotonic()
-    result = editor.edit(line["heard"], line["google"])
+    result = editor.edit(line["heard"], line["google"], line.get("confidence", 1.0))
     times.append(time.monotonic() - started)
     shown, translated = result or ("❓ " + line["heard"], line["google"])
     before += line["shown"].startswith("❓")

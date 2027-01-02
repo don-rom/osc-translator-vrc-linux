@@ -38,7 +38,11 @@ INVENTED_LINE   = 0.5    # а така — вигаданий рядок
 MIN_WORD_SIMILARITY = 0.6    # те саме для окремого слова
 # Наскільки «same» має переважати «different» (різниця логарифмів імовірностей).
 # На 36 живих фразах: 0 — без позначки лишалось 6 хибних рядків із 19, 2 — 3.
-CHECK_MARGIN    = 2.0
+CHECK_MARGIN    = 2.5
+# Якщо розпізнавання саме не певне якогось слова, вимоги до перевірки вищі.
+UNSURE_WORD     = 0.6
+UNSURE_MARGIN   = 6.0
+UNSURE_LATIN    = 0.5
 MAX_RESTARTS    = 3
 
 SYSTEM_PROMPT = """You correct and translate live speech of one VRChat player. The speaker mixes Ukrainian and Russian (surzhyk).
@@ -281,13 +285,13 @@ class ContextEditor:
         choice = self._ask(slot, messages, max_tokens, deadline)
         return choice["message"]["content"].strip(), choice["finish_reason"] == "stop"
 
-    def _same_meaning(self, pair, deadline):
+    def _same_meaning(self, pair, margin, deadline):
         choice = self._ask(1, build_check(*pair), 1, deadline, logprobs=True, top_logprobs=8)
         scores = {}
         for top in choice["logprobs"]["content"][0]["top_logprobs"]:
             scores.setdefault(top["token"].strip().lower(), top["logprob"])
         return ("same" in scores
-                and scores["same"] - scores.get("different", -20.0) >= CHECK_MARGIN)
+                and scores["same"] - scores.get("different", -20.0) >= margin)
 
     def _ask(self, slot, messages, max_tokens, deadline, **extra):
         # Окремий слот на кожен вид запиту: спільний початок лишається в кеші.
@@ -300,22 +304,26 @@ class ContextEditor:
         reply.raise_for_status()
         return reply.json()["choices"][0]
 
-    def edit(self, phrase, literal):
+    def edit(self, phrase, literal, confidence=1.0):
         """(виправлений рядок, його переклад) або None, якщо певності немає.
 
         literal — переклад Google; None, якщо він недоступний.
+        confidence — найменша впевненість розпізнавання серед слів рядка, 0…1.
         """
         now = time.monotonic()
         if re.fullmatch(r"[\x00-\x7f]*[A-Za-z][\x00-\x7f]*", phrase):
-            # Сказане англійською: перекладати нічого, обидва рядки однакові.
-            return phrase, phrase
+            # Англійською: перекладати нічого, обидва рядки однакові. Але так
+            # виглядає і чужа мова, почута помилково («Genau»), тоді модель
+            # сама не певна. Вигуки («uh», «oh») непевні майже завжди.
+            sound = re.fullmatch(r"[uoahmw\W]+", phrase, re.I)
+            return (phrase, phrase) if sound or confidence >= UNSURE_LATIN else None
         earlier = [text for at, text in self._history if now - at < CONTEXT_MAX_AGE]
         result = None
         if self._ready.is_set() and now >= self._rest_until:
             # Без Google показувати більше нічого, тож чекаємо довше.
             deadline = now + (self._timeout if literal else 2 * self._timeout)
             try:
-                result = self._edit(earlier, phrase, literal, deadline)
+                result = self._edit(earlier, phrase, literal, confidence, deadline)
                 self._misses = 0
             except (requests.RequestException, ValueError, KeyError, IndexError):
                 self._misses += 1
@@ -328,7 +336,7 @@ class ContextEditor:
         self._previous = (phrase, translated)
         return result
 
-    def _edit(self, earlier, phrase, literal, deadline):
+    def _edit(self, earlier, phrase, literal, confidence, deadline):
         answer, complete = self._chat(0, build_messages(earlier, phrase, literal), 120, deadline)
         previous_phrase, previous_answer = self._previous
         result = complete and parse_answer(answer, phrase, literal,
@@ -338,7 +346,8 @@ class ContextEditor:
         candidates = [result, (phrase, result[1])] if result else []
         if literal:
             candidates.append((phrase, literal))
+        margin = UNSURE_MARGIN if confidence < UNSURE_WORD else CHECK_MARGIN
         for pair in dict.fromkeys(candidates):
-            if self._same_meaning(pair, deadline):
+            if self._same_meaning(pair, margin, deadline):
                 return pair
         return None
