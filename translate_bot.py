@@ -154,6 +154,11 @@ def start_parakeet_serve(model_size):
     global _parakeet_proc
     env = os.environ.copy()
     env["LD_LIBRARY_PATH"] = WHISPER_LIB_ENV + ":" + env.get("LD_LIBRARY_PATH", "")
+    if SRC_LANG in ("uk", "ru"):
+        # Коротку фразу модель інколи чує іншою мовою («To ja ponę» замість
+        # «Та я поняв»). Чітка англійська лишається англійською. Перевірено на
+        # 238 живих фразах: 3 — найбільше збігів із Whisper, далі губиться англійська.
+        env.setdefault("PARAKEET_LATIN_BIAS", "3")
     _parakeet_proc = subprocess.Popen(
         [PARAKEET_SERVE_BIN, "-m", parakeet_model_file(model_size)],
         stdin=subprocess.PIPE,

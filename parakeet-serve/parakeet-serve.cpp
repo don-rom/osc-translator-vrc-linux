@@ -12,12 +12,24 @@
 #include "common-whisper.h"
 
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <string>
 #include <thread>
 #include <vector>
 #include <iostream>
 
 static void cb_log_disable(enum ggml_log_level, const char *, void *) {}
+
+static bool has_text(struct parakeet_context * pctx) {
+    for (int i = 0; i < parakeet_full_n_segments(pctx); ++i) {
+        const char * text = parakeet_full_get_segment_text(pctx, i);
+        if (text != nullptr && text[strspn(text, " .,!?")] != '\0') {
+            return true;
+        }
+    }
+    return false;
+}
 
 int main(int argc, char ** argv) {
     ggml_backend_load_all();
@@ -82,6 +94,15 @@ int main(int argc, char ** argv) {
         // так простіше і надійніше парсити в Python, ніж стрім токенів у stdout.
 
         int ret = parakeet_full(pctx, full_params, pcmf32.data(), pcmf32.size());
+        // Зі зсувом проти латиниці (latin-bias.patch) коротка англійська фраза
+        // інколи зникає зовсім. Тоді краще те, що модель чує без зсуву.
+        const char * bias = getenv("PARAKEET_LATIN_BIAS");
+        if (ret == 0 && bias != nullptr && !has_text(pctx)) {
+            const std::string saved = bias;
+            unsetenv("PARAKEET_LATIN_BIAS");
+            ret = parakeet_full(pctx, full_params, pcmf32.data(), pcmf32.size());
+            setenv("PARAKEET_LATIN_BIAS", saved.c_str(), 1);
+        }
         if (ret != 0) {
             fprintf(stderr, "[parakeet-serve] error: failed to process '%s'\n", line.c_str());
             printf("###END###\n");

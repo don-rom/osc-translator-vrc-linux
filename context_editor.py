@@ -33,7 +33,12 @@ CONTEXT_MAX_AGE = 90.0   # с; після довшої мовчанки тема
 READY_TIMEOUT   = 120    # с на завантаження моделі
 MAX_MISSES      = 3      # стільки запізнень поспіль — і редактор відпочиває
 REST_TIME       = 30.0   # с
-MIN_SIMILARITY  = 0.75   # менша схожість на почуте — це вже вигадка
+MIN_SIMILARITY  = 0.75   # менша схожість на почуте — показуємо почуте
+INVENTED_LINE   = 0.5    # а така — вигаданий рядок
+MIN_WORD_SIMILARITY = 0.6    # те саме для окремого слова
+# Наскільки «same» має переважати «different» (різниця логарифмів імовірностей).
+# На 36 живих фразах: 0 — без позначки лишалось 6 хибних рядків із 19, 2 — 3.
+CHECK_MARGIN    = 2.0
 MAX_RESTARTS    = 3
 
 SYSTEM_PROMPT = """You correct and translate live speech of one VRChat player. The speaker mixes Ukrainian and Russian (surzhyk).
@@ -60,7 +65,7 @@ EXAMPLES = [
 ]
 
 
-CHECK_PROMPT = """You check translations from surzhyk (mixed Ukrainian and Russian) to English. Compare every word that carries meaning. Answer "same" if the English says the same thing as the original, freely worded is fine. Answer "different" if any noun, verb or adjective means something else, was invented, or if the original contains a wrong word that the translation silently replaced."""
+CHECK_PROMPT = """You check a voice translator for a person who mixes Ukrainian and Russian (surzhyk). They read the original line to know what the English line tells other players. Answer "same" if the English line tells what the original line says: free or slightly clumsy wording, game terms and unfinished sentences are fine. Answer "different" if the English says something else, or if the original has a broken or meaningless word, so that the English had to guess or transliterate it."""
 
 CHECK_EXAMPLES = [
     ("Батарейка здохла за годину.", "The battery died in an hour.", "same"),
@@ -69,6 +74,11 @@ CHECK_EXAMPLES = [
     ("Пішли в сад, там тихо.", "Let's go to the house, it's quiet there.", "different"),
     ("Короче, я вже задовбався чекати.", "Anyway, I'm sick of waiting.", "same"),
     ("Я так встав, що ледве йду.", "I'm so angry that I can barely walk.", "different"),
+    ("Меч я вже на сто процентів прокачав.", "I've already leveled the sword to one hundred percent.", "same"),
+    ("Там ще якийсь камінь і три пера.", "There is also some kind of stone and three feathers.", "same"),
+    ("Кабзон на щиті бариться.", "The captain is late on the shield.", "different"),
+    ("Мені твоєї тоже хватить.", "Yours will be enough for me too.", "same"),
+    ("Вона мене затрумила, дає.", "She is drumming me, gives.", "different"),
 ]
 
 
@@ -115,6 +125,25 @@ def sound_similarity(heard, fixed):
     return difflib.SequenceMatcher(None, a, b, autojunk=False).ratio()
 
 
+def invented_word(heard, fixed):
+    """Чи є у виправленому рядку слово, яке зовсім не схоже на почуте.
+
+    Схожість усього рядка такого не бачить: «новая рыба» і «новая игра» схожі,
+    а зміст уже інший. Слова порівнюємо шматками, бо розпізнавання рве їх
+    («рабо та є» — «работає»).
+    """
+    a, b = _plain(heard).split(), _plain(fixed).split()
+    for tag, a1, a2, b1, b2 in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
+        was, now = "".join(a[a1:a2]), "".join(b[b1:b2])
+        if max(len(was), len(now)) <= 3:
+            continue   # сполучники й частки: на зміст майже не впливають
+        if tag == "insert":
+            return True
+        if tag == "replace" and sound_similarity(was, now) < MIN_WORD_SIMILARITY:
+            return True
+    return False
+
+
 def _same_ending(text, heard):
     """Рядок реального часу часто обривається посеред речення, а модель ставить
     у кінці крапку. Якщо її не було в почутому, прибираємо."""
@@ -130,10 +159,6 @@ def parse_answer(answer, phrase, literal, previous_answer, previous_phrase):
     fixed, translated = lines
     if not re.search(r"[а-яіїєґё]", fixed, re.I) or re.search(r"[а-яіїєґё]", translated, re.I):
         return None
-    # Помилка розпізнавання звучить схоже на сказане. Якщо рядок змінився
-    # сильніше, модель не виправила його, а вигадала новий.
-    if sound_similarity(phrase, fixed) < MIN_SIMILARITY:
-        return None
     if len(translated) > 2 * len(literal or phrase) + 25:
         return None   # пояснення замість перекладу
     # Малі моделі інколи повторюють попередню фразу замість нової.
@@ -142,6 +167,14 @@ def parse_answer(answer, phrase, literal, previous_answer, previous_phrase):
             and _plain(previous_phrase) != _plain(phrase)
             and before not in _plain(literal or "")):
         return None
+    # Помилка розпізнавання звучить схоже на сказане. Зовсім інший рядок —
+    # вигадка. Інше слово — теж вигадка або російське слово, переписане
+    # українською: тоді лишаємо почуте, а переклад звірить друга перевірка.
+    similarity = sound_similarity(phrase, fixed)
+    if similarity < INVENTED_LINE:
+        return None
+    if similarity < MIN_SIMILARITY or invented_word(phrase, fixed):
+        fixed = phrase
     return _same_ending(fixed, phrase), _same_ending(translated, phrase)
 
 
@@ -245,16 +278,27 @@ class ContextEditor:
 
     # ── переклад ─────────────────────────────────────────────────────────────
     def _chat(self, slot, messages, max_tokens, deadline):
+        choice = self._ask(slot, messages, max_tokens, deadline)
+        return choice["message"]["content"].strip(), choice["finish_reason"] == "stop"
+
+    def _same_meaning(self, pair, deadline):
+        choice = self._ask(1, build_check(*pair), 1, deadline, logprobs=True, top_logprobs=8)
+        scores = {}
+        for top in choice["logprobs"]["content"][0]["top_logprobs"]:
+            scores.setdefault(top["token"].strip().lower(), top["logprob"])
+        return ("same" in scores
+                and scores["same"] - scores.get("different", -20.0) >= CHECK_MARGIN)
+
+    def _ask(self, slot, messages, max_tokens, deadline, **extra):
         # Окремий слот на кожен вид запиту: спільний початок лишається в кеші.
         reply = self._http.post(
             self._url + "/v1/chat/completions",
             timeout=max(0.05, deadline - time.monotonic()),
             json={"messages": messages, "temperature": 0, "max_tokens": max_tokens,
                   "id_slot": slot, "cache_prompt": True,
-                  "chat_template_kwargs": {"enable_thinking": False}})
+                  "chat_template_kwargs": {"enable_thinking": False}, **extra})
         reply.raise_for_status()
-        choice = reply.json()["choices"][0]
-        return choice["message"]["content"].strip(), choice["finish_reason"] == "stop"
+        return reply.json()["choices"][0]
 
     def edit(self, phrase, literal):
         """(виправлений рядок, його переклад) або None, якщо певності немає.
@@ -262,6 +306,9 @@ class ContextEditor:
         literal — переклад Google; None, якщо він недоступний.
         """
         now = time.monotonic()
+        if re.fullmatch(r"[\x00-\x7f]*[A-Za-z][\x00-\x7f]*", phrase):
+            # Сказане англійською: перекладати нічого, обидва рядки однакові.
+            return phrase, phrase
         earlier = [text for at, text in self._history if now - at < CONTEXT_MAX_AGE]
         result = None
         if self._ready.is_set() and now >= self._rest_until:
@@ -286,7 +333,12 @@ class ContextEditor:
         previous_phrase, previous_answer = self._previous
         result = complete and parse_answer(answer, phrase, literal,
                                            previous_answer, previous_phrase)
-        if not result:
-            return None
-        verdict, _ = self._chat(1, build_check(*result), 3, deadline)
-        return result if verdict.lower().startswith("same") else None
+        # Від найкращого до найпростішого: виправлений рядок, почутий рядок із
+        # тим самим перекладом, почутий рядок із перекладом Google.
+        candidates = [result, (phrase, result[1])] if result else []
+        if literal:
+            candidates.append((phrase, literal))
+        for pair in dict.fromkeys(candidates):
+            if self._same_meaning(pair, deadline):
+                return pair
+        return None

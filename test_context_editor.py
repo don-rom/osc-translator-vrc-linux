@@ -32,9 +32,15 @@ class H(BaseHTTPRequestHandler):
         last = request["messages"][-1]["content"]
         check = last.startswith("Original:")
         if not check: json.dump({{"last": last}}, open(control + ".last", "w"))
+        if check:
+            bad = c.get("verdict") == "different" or c.get("bad", "\\0") in last
+            word = "different" if bad else "same"
+            self.reply({{"choices": [{{"finish_reason": "length", "message": {{"content": word}},
+                "logprobs": {{"content": [{{"top_logprobs": [{{"token": word, "logprob": -0.1}}]}}]}}}}]}})
+            return
         try:
             self.reply({{"choices": [{{"finish_reason": c.get("finish", "stop"),
-                                     "message": {{"content": c.get("verdict", "same") if check else c["answer"]}}}}]}})
+                                     "message": {{"content": c["answer"]}}}}]}})
         except OSError: pass
 HTTPServer(("127.0.0.1", int(sys.argv[sys.argv.index("--port") + 1])), H).serve_forever()
 '''
@@ -74,6 +80,19 @@ class Rules(unittest.TestCase):
                            context_editor.MIN_SIMILARITY)
         self.assertLess(sound_similarity("Раї почастиві відполюток", "Нада її почистити від пилюки"),
                         context_editor.MIN_SIMILARITY)
+
+
+    def test_invented_word_is_not_shown(self):
+        args = ("Oh, new fish,", "", "")
+        self.assertEqual(parse_answer("О, новая игра,\nOh, a new game,", "О, новая рыба,", *args)[0],
+                         "О, новая рыба,")
+        self.assertEqual(parse_answer("Там работає Клод.\nClaude works there.",
+                                      "Там рабо та є Клод.", "Claude works there.", "", "")[0],
+                         "Там работає Клод.")
+        # Російське слово не переписуємо українською.
+        self.assertEqual(parse_answer("Все на місці.\nEverything is in place.", "Все на месте.",
+                                      "Everything is in place.", "", ""),
+                         ("Все на месте.", "Everything is in place."))
 
 
 class Process(unittest.TestCase):
@@ -139,8 +158,16 @@ class Process(unittest.TestCase):
         self.control(answer="Раз.\nTwo.", verdict="different")
         self.assertIsNone(self.editor.edit("Раз.", "One."))
 
+    def test_google_is_shown_if_it_matches(self):
+        self.control(answer="Раз.\nTwo.", bad="Two.")
+        self.assertEqual(self.editor.edit("Раз.", "One."), ("Раз.", "One."))
+
+    def test_english_needs_no_translation(self):
+        self.assertEqual(self.editor.edit("No idea.", "No idea."), ("No idea.", "No idea."))
+        self.assertIsNone(ContextEditor.edit(self.editor, "To ja ponę.", None))
+
     def test_unfinished_answer_is_rejected(self):
-        self.control(answer="Раз.\nCut off", finish="length")
+        self.control(answer="Раз.\nCut off", finish="length", bad="One.")
         self.assertIsNone(self.editor.edit("Раз.", "One."))
 
 
