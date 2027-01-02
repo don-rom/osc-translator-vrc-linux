@@ -694,6 +694,20 @@ def translate_text(text):
 # VRC_CONTEXT_NGL або файл translate-llm/gpu-layers (osc-chatbox змінних не передає).
 CONTEXT_GPU_LAYERS = "0"   # майже без відеопам'яті; 99 — уся модель, вчетверо швидше
 
+# Журнал для перевірки: пишеться, лише якщо створити файл translate-llm/journal.jsonl
+# (touch). У ньому ваші фрази текстом; видаліть файл, щоб вимкнути.
+JOURNAL = os.path.join(CONTEXT_DIR, "journal.jsonl")
+
+def journal(event, **data):
+    if not os.path.exists(JOURNAL):
+        return
+    try:
+        with open(JOURNAL, "a", encoding="utf-8") as f:
+            f.write(json.dumps({"time": round(time.time(), 2), "event": event, **data},
+                               ensure_ascii=False) + "\n")
+    except OSError:
+        pass
+
 def context_gpu_layers():
     value = os.environ.get("VRC_CONTEXT_NGL")
     if value is None:
@@ -735,17 +749,22 @@ def translate_line(text):
     не певен, лишається переклад Google і почутий текст із позначкою ❓: краще
     повторити фразу, ніж думати, що сказав одне, а в чаті інше.
     """
+    started = time.monotonic()
     literal, ok = translate_text(text)
-    if _editor is None:
-        return literal, text, ok
-    result = _editor.edit(text, literal if ok else None)
-    if result is None:
-        return literal, UNSURE_MARK + text if ok else text, ok
-    fixed, translated = result
-    if fixed != text:
+    google_done = time.monotonic()
+    result = _editor.edit(text, literal if ok else None) if _editor else None
+    if result:
+        (shown, translated), ok = result, True
+    else:
+        shown = UNSURE_MARK + text if _editor and ok else text
+        translated = literal
+    journal("line", heard=text, google=literal, translated=translated, shown=shown, ok=ok,
+            google_s=round(google_done - started, 2),
+            editor_s=round(time.monotonic() - google_done, 2))
+    if result and shown != text:
         print(f"{CYAN}[Контекст]{RESET} почуто:     {text}\n"
-              f"{CYAN}[Контекст]{RESET} виправлено: {fixed}")
-    return translated, fixed, True
+              f"{CYAN}[Контекст]{RESET} виправлено: {shown}")
+    return translated, shown, ok
 
 def format_line(translated, original, ok, counter=""):
     """Рядок для чатбоксу; без перекладу — оригінал з ⚠ замість мітки мов."""
@@ -958,6 +977,8 @@ def transcribe_worker():
             audio_sec = len(arr) / 16000.0
             print(f"{CYAN}[Час обробки]{RESET} {_elapsed:.2f}с  "
                   f"(аудіо: {audio_sec:.1f}с, RTF: {_elapsed/audio_sec:.2f}x)")
+            journal("speech", text=text, final=is_final, seconds=round(audio_sec, 1),
+                    recognition_s=round(_elapsed, 2))
             # У режимі каналу самі переклади в лог не друкуються (їх показує
             # osc-chatbox), тож без цього рядка не видно, чи бекенд узагалі
             # повернув текст, чи порожнечу.
