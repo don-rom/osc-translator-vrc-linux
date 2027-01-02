@@ -65,6 +65,11 @@ setup_native() {
     git -C whisper-cpp-src fetch --quiet origin "$WHISPER_CPP_COMMIT" || true
     git -C whisper-cpp-src checkout --quiet "$WHISPER_CPP_COMMIT"
 
+    # Повернути змінений файл, щоб латка лягла і під час повторного запуску.
+    git -C whisper-cpp-src checkout --quiet -- src/parakeet.cpp
+    git -C whisper-cpp-src apply ../parakeet-serve/latin-bias.patch \
+        || die "не вдалось накласти parakeet-serve/latin-bias.patch"
+
     step "Додаю parakeet-serve"
     mkdir -p whisper-cpp-src/examples/parakeet-serve
     cp parakeet-serve/parakeet-serve.cpp parakeet-serve/CMakeLists.txt \

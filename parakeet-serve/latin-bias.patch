@@ -1,0 +1,59 @@
+diff --git a/src/parakeet.cpp b/src/parakeet.cpp
+index b5da73e..adfd193 100644
+--- a/src/parakeet.cpp
++++ b/src/parakeet.cpp
+@@ -2448,6 +2448,34 @@ static parakeet_token_data create_token_data(
+     return token_data;
+ }
+ 
++// osc-translator: on short phrases the multilingual model often picks the wrong
++// language ("To ja pone" for a Ukrainian phrase). PARAKEET_LATIN_BIAS is taken off
++// the logits of tokens with non-Cyrillic letters: clear English still wins.
++static std::vector<float> parakeet_latin_bias(const parakeet_vocab & vocab, int n_tokens) {
++    std::vector<float> res;
++    const char * env = getenv("PARAKEET_LATIN_BIAS");
++    const float bias = env ? (float) atof(env) : 0.0f;
++    if (bias <= 0.0f) {
++        return res;
++    }
++    res.resize(n_tokens, 0.0f);
++    for (int i = 0; i < n_tokens; ++i) {
++        const auto it = vocab.id_to_token.find(i);
++        if (it == vocab.id_to_token.end() || it->second.empty() ||
++            it->second[0] == '<' || it->second[0] == '[') {
++            continue;
++        }
++        for (const unsigned char c : it->second) {
++            // ASCII letters, or the lead byte of U+00C0..U+03FF (Latin, Greek)
++            if (isalpha(c) || (c >= 0xC3 && c <= 0xCF)) {
++                res[i] = bias;
++                break;
++            }
++        }
++    }
++    return res;
++}
++
+ static bool parakeet_decode(
+               parakeet_context & pctx,
+                 parakeet_state & pstate,
+@@ -2463,6 +2491,8 @@ static bool parakeet_decode(
+     const int  n_vocab_logits           = blank_id + 1;
+     const int  max_tokens_per_timestep = hparams.n_max_tokens;
+ 
++    const std::vector<float> latin_bias = parakeet_latin_bias(pctx.vocab, n_vocab_logits);
++
+     // time index into the encoder frame (current time frame)
+     int t = 0;
+     // number of symbols emitted for the current time frame
+@@ -2507,6 +2537,10 @@ static bool parakeet_decode(
+ 
+         const int64_t t_start_sample_us = ggml_time_us();
+ 
++        for (size_t i = 0; i < latin_bias.size(); ++i) {
++            pstate.logits[i] -= latin_bias[i];
++        }
++
+         // find the best token (greedy).
+         // TODO: implement beam search?
+         int best_token = 0;
