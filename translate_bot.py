@@ -11,6 +11,7 @@ import io
 import atexit
 import ctypes
 import difflib
+from concurrent.futures import Future
 import signal
 import socket
 import tempfile
@@ -742,15 +743,17 @@ def start_context_editor():
 
 UNSURE_MARK = "❓ "
 
-def translate_line(text):
+def translate_line(text, google=None):
     """(переклад, оригінал для показу, чи перекладено).
 
     Показаний оригінал — те, як бота зрозуміли, вже виправлене. Якщо редактор
     не певен, лишається переклад Google і почутий текст із позначкою ❓: краще
     повторити фразу, ніж думати, що сказав одне, а в чаті інше.
+
+    google — уже запущений переклад Google (Future), щоб не чекати його тут.
     """
     started = time.monotonic()
-    literal, ok = translate_text(text)
+    literal, ok = google.result() if google else translate_text(text)
     google_done = time.monotonic()
     result = _editor.edit(text, literal if ok else None) if _editor else None
     if result:
@@ -916,7 +919,11 @@ def process_words_dynamic(new_text, is_final=False):
         words_buffer = words_buffer[take:]
         chunk_counter += 1
         last = is_final and not words_buffer
-        _display_queue.put((text, chunk_counter, last))
+        # Google відповідає близько секунди: просимо одразу, поки показ зайнятий
+        # попереднім рядком.
+        google = Future()
+        _google_queue.put((text, google))
+        _display_queue.put((text, chunk_counter, last, google))
     # Скидаємо завжди, навіть якщо фінальний транскрипт порожній: інакше слова
     # цієї фрази потрапляли в наступну.
     if is_final:
@@ -929,6 +936,19 @@ def process_words_dynamic(new_text, is_final=False):
 # Переклад і паузи між рядками — в окремому потоці. Раніше вони стояли в потоці
 # транскрибації, і поки рядок висів у чатбоксі, нове аудіо не розпізнавалось.
 _display_queue = queue.Queue()
+_google_queue  = queue.Queue()
+
+def google_worker():
+    """Один потік: рядки йдуть до Google по черзі, а не пачкою.
+
+    Не ThreadPoolExecutor: той на виході чекав би на незакінчені запити.
+    """
+    while True:
+        text, future = _google_queue.get()
+        try:
+            future.set_result(translate_text(text))
+        except Exception as e:
+            future.set_exception(e)
 
 def display_worker():
     while True:
@@ -937,20 +957,26 @@ def display_worker():
             if item is None:
                 # Рядок ще трохи висить, але нова фраза чекати його не мусить.
                 deadline = time.monotonic() + MAX_FINAL_DELAY
+                if PIPE_MODE:
+                    deadline += MAX_CHUNK_DELAY
                 while _display_queue.empty() and time.monotonic() < deadline:
                     time.sleep(0.05)
                 if _display_queue.empty():
                     send_to_vrc("")
                 continue
-            uk_segment, index, last = item
-            en_segment, uk_segment, ok = translate_line(uk_segment)
+            uk_segment, index, last, google = item
+            en_segment, uk_segment, ok = translate_line(uk_segment, google)
             only_chunk = last and index == 1
             display_text = format_line(en_segment, uk_segment, ok,
                                        "" if only_chunk else f"[{index}]")
             if send_segment(en_segment, uk_segment, index, None, final=last, ok=ok):
                 print(f"{GREEN}[VRChat Реальний Час]{RESET}\n{display_text}")
                 send_to_vrc(display_text)
-            time.sleep(adaptive_delay(MAX_CHUNK_DELAY, _display_queue.qsize(), MIN_CHUNK_DELAY))
+            # У режимі каналу темп показу тримає osc-chatbox. Пауза ще й тут лише
+            # затримувала б переклад наступних рядків.
+            if not PIPE_MODE:
+                time.sleep(adaptive_delay(MAX_CHUNK_DELAY, _display_queue.qsize(),
+                                          MIN_CHUNK_DELAY))
         except Exception as e:
             print(f"Помилка показу: {e}")
 
@@ -1068,6 +1094,7 @@ class MicRecorder:
 # ── Основний цикл ─────────────────────────────────────────────────────────────
 def voice_recognition_loop():
     threading.Thread(target=transcribe_worker, daemon=True).start()
+    threading.Thread(target=google_worker, daemon=True).start()
     threading.Thread(target=display_worker, daemon=True).start()
     start_context_editor()
 
